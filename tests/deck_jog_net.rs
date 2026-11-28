@@ -9,10 +9,14 @@
 //! `wave.scrub(ticks: seconds * (effectiveBPM ?? 120) * 4 / 60)`), the tempo the deck is set to
 //! run at (base x tempo fader x nudge), whatever a tempo macro does to the runner's tempo.
 
+use std::sync::{Arc, Mutex};
+
 use djrust::fx::MasterMacro;
+use djrust::journal::event::JournalEvent;
 use djrust::json::JsonValue;
+use djrust::session::arrangement::ArrangeOp;
 use djrust::TrackSpec;
-use djrust::host::deck::{engine, EngineConfig, Renderer, Rig};
+use djrust::host::deck::{engine, EngineConfig, JournalSink, Renderer, Rig};
 
 const SR: f64 = 48_000.0;
 const BLOCK: usize = 512;
@@ -347,4 +351,107 @@ fn the_same_wheel_scratches_a_sample_decks_record_by_its_seconds() {
     let at = pos(&h);
     h.render(12_000);
     assert!(pos(&h) > at + 5_000.0, "the motor plays on: {at} -> {}", pos(&h));
+}
+
+/// The `jog` live ops on the trace, as (source, params).
+fn jog_ops(h: &mut Hand) -> Vec<(String, JsonValue)> {
+    let t = h.rig.engine.trace.take().unwrap_or_default();
+    h.rig.engine.trace = Some(Vec::new());
+    t.into_iter()
+        .flat_map(|x| {
+            let src = x.entry.source.clone();
+            x.ops.into_iter().filter_map(move |op| match op {
+                ArrangeOp::Live { method, params } if method == "jog" => Some((src.clone(), params)),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+struct Collect(Arc<Mutex<Vec<JournalEvent>>>);
+impl JournalSink for Collect {
+    fn record(&mut self, _frame: i64, event: JournalEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+/// The Inpulse's wheel is on the trace as the same `jog` live op the window's platter writes,
+/// under the controller's name ("Inpulse A jog"), once per move: a touch, the turns (folded per
+/// tick), the release. Not in the journal (it has the MIDI), and the window's platter is traced
+/// once, as before. Replayed into a fresh engine the ops turn the net clock as far.
+#[test]
+fn a_hardware_scratch_is_traced_once_at_the_jog_adapter_and_replays_to_the_same_travel() {
+    let mut h = Hand::new();
+    let journal = Arc::new(Mutex::new(Vec::new()));
+    h.rig.engine.journal = Some(Box::new(Collect(journal.clone())));
+    h.rig.engine.trace = Some(Vec::new());
+    h.rig.engine.play("A");
+    h.render(24_000);
+    h.send(&[0x91, 8, 127]); // touch
+    let start = h.target("A");
+    for _ in 0..20 {
+        h.send(&[0xB1, 10, 0x01]);
+    }
+    for _ in 0..6 {
+        h.send(&[0xB1, 10, 0x7F]);
+    }
+    h.send(&[0x91, 8, 0]); // let go
+    let travel = h.target("A") - start;
+    let ops = jog_ops(&mut h);
+    assert!(ops.iter().all(|(s, _)| s == "Inpulse A jog"), "{ops:?}");
+    let touch: Vec<bool> = ops.iter().filter_map(|(_, p)| p.get("touch").and_then(JsonValue::as_bool)).collect();
+    assert_eq!(touch, [true, false], "one touch, one release: {ops:?}");
+    let scrubs: Vec<f64> = ops.iter().filter_map(|(_, p)| p.get("scrub").and_then(JsonValue::as_f64)).collect();
+    assert_eq!(scrubs.len(), 26, "a turn a tick (each `send` ticks once): {ops:?}");
+    assert!((scrubs.iter().sum::<f64>() - secs(14)).abs() < 1e-12);
+    assert!(
+        !journal.lock().unwrap().iter().any(|e| matches!(e, JournalEvent::Live { method, .. } if method == "jog")),
+        "the journal has the MIDI, not the ops too"
+    );
+
+    // the ops again, into a fresh deck: the same travel
+    let mut g = Hand::new();
+    g.rig.engine.play("A");
+    g.render(24_000);
+    let mut began = None;
+    for (_, p) in &ops {
+        g.rig.engine.apply_live_op("jog", p).unwrap();
+        g.render(BLOCK);
+        began.get_or_insert_with(|| g.target("A"));
+    }
+    let replayed = g.target("A") - began.unwrap();
+    assert!((replayed - travel).abs() < 1e-9, "{replayed} vs {travel}");
+
+    // the window's platter: traced once a move, from the window, and journalled as a hand's
+    h.rig.engine.jog_touch("A", true);
+    h.rig.engine.jog_scrub("A", 0.25);
+    h.rig.engine.jog_touch("A", false);
+    h.rig.tick(h.t + 0.001);
+    let ops = jog_ops(&mut h);
+    assert_eq!(ops.len(), 3, "{ops:?}");
+    assert!(ops.iter().all(|(s, _)| s == "app"), "{ops:?}");
+    let live = journal.lock().unwrap().iter().filter(|e| matches!(e, JournalEvent::Live { method, .. } if method == "jog")).count();
+    assert_eq!(live, 3);
+}
+
+/// SHIFT's coarse seek on the trace: the shifted channel's touch says `shift`, and a scrub on
+/// the deck keeps its fourfold seconds, so the replay (which has no SHIFT) travels as far.
+#[test]
+fn a_shifted_hardware_scratch_is_traced_with_the_seconds_it_travelled() {
+    let mut h = Hand::new();
+    h.rig.engine.trace = Some(Vec::new());
+    h.rig.engine.play("A");
+    h.render(24_000);
+    h.send(&[0x94, 8, 127]); // touch on the shifted channel
+    let start = h.target("A");
+    for _ in 0..10 {
+        h.send(&[0xB4, 10, 0x01]);
+    }
+    h.send(&[0x94, 8, 0]);
+    let travel = h.target("A") - start;
+    let ops = jog_ops(&mut h);
+    assert_eq!(ops[0].1.get("shift").and_then(JsonValue::as_bool), Some(true), "{ops:?}");
+    let s: f64 = ops.iter().filter_map(|(_, p)| p.get("scrub").and_then(JsonValue::as_f64)).sum();
+    assert!((s - 4.0 * secs(10)).abs() < 1e-12, "{s}");
+    assert!((travel - s * 8.0).abs() < 1e-9, "{travel}");
 }

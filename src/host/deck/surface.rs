@@ -156,6 +156,9 @@ pub struct JogShim {
     pub releases: u64,
     /// The controller's SHIFT layer on the message being handled (`RouterHost::jog_shift`).
     shift: bool,
+    /// Who turned the wheel (the rig's `trace_via` when the router asked for this clock:
+    /// "Inpulse"), for the trace's source. Kept, not rebuilt, so a tick allocates nothing.
+    via: String,
 }
 
 /// One wheel move; `bool`: SHIFT was held for it (where the aimed wheel goes, jog_target.rs).
@@ -211,9 +214,12 @@ impl Engine {
             let ops = std::mem::take(&mut self.jogs[i].ops);
             if !ops.is_empty() {
                 let deck = self.jogs[i].deck.clone();
+                // the controller's wheel: traced as its device, not journalled (the MIDI is)
+                let via = std::mem::take(&mut self.jogs[i].via);
                 for op in ops {
-                    self.jog(&deck, op);
+                    self.jog(&deck, op, Some(&via));
                 }
+                self.jogs[i].via = via;
             }
             if let Some(r) = self.jogs[i].pending_nudge.take() {
                 // the ring bends the platter or the net's clock, on top of the tempo fader (the
@@ -227,9 +233,10 @@ impl Engine {
         }
     }
 
-    fn jog(&mut self, deck: &str, op: JogOp) {
-        use super::core::Command;
-        use super::jog_target::JogTarget;
+    /// One wheel move, the window's platter (`hw` None) or a controller's (`hw`: who turned
+    /// it), and its trace: the one point every jog goes through, so each is traced once, as the
+    /// `jog` live op that makes it again (docs/ACTION-LOG.md).
+    fn jog(&mut self, deck: &str, op: JogOp, hw: Option<&str>) {
         // an aimed wheel follows the deck: the history while it is empty or a modifier is held,
         // latched at touch-down for the whole gesture (jog_target.rs)
         let target = match op {
@@ -245,6 +252,58 @@ impl Engine {
         if matches!(op, JogOp::Release) {
             self.jog_unlatch(deck);
         }
+        self.jog_drive(deck, target, op);
+        self.trace_jog(deck, op, hw);
+    }
+
+    /// The `jog` live op of a move (`op` with SHIFT's coarse seek already undone where it
+    /// went to a history, so the replayed scrub, which has no SHIFT, travels as far). The
+    /// window's is noted as a hand's, into the journal too; a controller's goes on the trace
+    /// alone, under its device ("Inpulse A jog"), since the journal has its MIDI.
+    fn trace_jog(&mut self, deck: &str, op: JogOp, hw: Option<&str>) {
+        use crate::json::JsonValue;
+        if !self.tracing() || self.quiet || (hw.is_some() && self.trace.is_none()) {
+            return; // (a controller's move with a journal alone: the journal has its MIDI)
+        }
+        let (key, text, fold, params) = match op {
+            JogOp::Freeze(_) | JogOp::Release => {
+                let down = matches!(op, JogOp::Freeze(_));
+                let params = if matches!(op, JogOp::Freeze(true)) {
+                    super::vocoder::live_params([("deck", deck.into()), ("touch", down.into()), ("shift", true.into())])
+                } else {
+                    super::vocoder::live_params([("deck", deck.into()), ("touch", down.into())])
+                };
+                (
+                    format!("jog:{deck}:touch"),
+                    format!("platter {deck} {}", if down { "held" } else { "let go" }),
+                    false,
+                    params,
+                )
+            }
+            JogOp::Scrub(seconds, _) => (
+                format!("jog:{deck}:scrub"),
+                format!("platter {deck} {seconds:+.3} s"),
+                true,
+                super::vocoder::live_params([("deck", deck.into()), ("scrub", JsonValue::Number(seconds))]),
+            ),
+        };
+        let Some(via) = hw else {
+            self.note_live(key, text, fold, "jog", params);
+            return;
+        };
+        let source = if via.is_empty() { "jog".to_string() } else { format!("{via} {deck} jog") };
+        let outer = (
+            std::mem::replace(&mut self.in_surface, true),
+            std::mem::replace(&mut self.trace_via, source),
+        );
+        self.note_resolved(key, text, fold, "jog", params);
+        (self.in_surface, self.trace_via) = outer;
+    }
+
+    /// Send one wheel move to what it drives: a history, a sample deck's record, a net's clock.
+    fn jog_drive(&mut self, deck: &str, target: super::jog_target::JogTarget, op: JogOp) {
+        use super::core::Command;
+        use super::jog_target::JogTarget;
         if let JogTarget::History(i) = target {
             // this wheel scrubs an input's history (platter seconds -> frames in input_scrub)
             match op {
@@ -288,28 +347,10 @@ impl Engine {
     /// The same, with a modifier held at touch-down (the window's SHIFT key): an aimed deck's
     /// platter goes to the history even with a loop on it.
     pub fn jog_touch_shifted(&mut self, deck: &str, down: bool, shift: bool) {
-        self.jog(deck, if down { JogOp::Freeze(shift) } else { JogOp::Release });
-        self.note_live(
-            format!("jog:{deck}:touch"),
-            format!("platter {deck} {}", if down { "held" } else { "let go" }),
-            false,
-            "jog",
-            if shift {
-                super::vocoder::live_params([("deck", deck.into()), ("touch", down.into()), ("shift", true.into())])
-            } else {
-                super::vocoder::live_params([("deck", deck.into()), ("touch", down.into())])
-            },
-        );
+        self.jog(deck, if down { JogOp::Freeze(shift) } else { JogOp::Release }, None);
     }
     pub fn jog_scrub(&mut self, deck: &str, seconds: f64) {
-        self.jog(deck, JogOp::Scrub(seconds, false));
-        self.note_live(
-            format!("jog:{deck}:scrub"),
-            format!("platter {deck} {seconds:+.3} s"),
-            true,
-            "jog",
-            super::vocoder::live_params([("deck", deck.into()), ("scrub", crate::json::JsonValue::Number(seconds))]),
-        );
+        self.jog(deck, JogOp::Scrub(seconds, false), None);
     }
 
     fn miss(&mut self, what: &str) {
@@ -1053,6 +1094,11 @@ impl SurfaceHost for Engine {
 impl RouterHost for Engine {
     fn jog_clock(&mut self, deck: &str) -> Option<&mut dyn JogClock> {
         let i = self.jog_index(deck)?;
+        // who is turning it, for the trace (clone_from: no allocation once it is the same). The
+        // router's own tick (the ring's decay) asks with no one named: the wheel keeps its device
+        if !self.trace_via.is_empty() && self.jogs[i].via != self.trace_via {
+            self.jogs[i].via.clone_from(&self.trace_via);
+        }
         Some(&mut self.jogs[i] as &mut dyn JogClock)
     }
 
