@@ -1010,6 +1010,10 @@ pub struct Engine {
     pub(crate) quiet: bool,
     /// How many entries the controller action being described traced itself.
     pub(crate) surface_traced: usize,
+    /// What the controller action being described left a toggled role at, as the toggle set
+    /// it ([`Engine::toggle_role_to`]): the mute mirror is a block behind, so reading it back
+    /// right after the toggle would give the state from before.
+    pub(crate) role_toggled: Option<bool>,
     /// Projects freed off the render thread.
     pub retired: u64,
     /// What this engine lets go of, kept to free a few pieces at a time (`free_step`) when it
@@ -1320,6 +1324,7 @@ pub fn engine(config: EngineConfig) -> (Engine, Renderer) {
         in_surface: false,
         quiet: false,
         surface_traced: 0,
+        role_toggled: None,
         sample_resolver: None,
         loop_channel: LoopChannel::default(),
         auto_mix: Default::default(),
@@ -1861,16 +1866,21 @@ impl Engine {
         let vowel = vowel.clamp(0.0, crate::fx::formant::VOWEL_MAX) as f32;
         self.command(deck, Command::Vowel { hash, vowel })
     }
-    /// Toggle a role (`Deck.toggleRole`): a disabled role stays off.
+    /// Toggle a role (`Deck.toggleRole`): a disabled role stays off. False: nothing was sent
+    /// (no such deck, or the role is disabled).
     pub fn toggle_role(&mut self, deck: &str, role: &str) -> bool {
-        let Some(d) = self.deck(deck) else {
-            return false;
-        };
-        if d.disabled_roles.iter().any(|r| r == role) {
-            return false;
-        }
+        self.toggle_role_to(deck, role).is_some()
+    }
+
+    /// [`Engine::toggle_role`], and the state it left the role at: `Some(true)` on, `Some(false)`
+    /// muted, None when nothing was sent (no such deck, a disabled role, which stays off). The
+    /// mute reaches the audio thread with the next block, so [`Engine::is_role_audible`] says
+    /// the old state until then: this is the one to read right after the toggle.
+    pub fn toggle_role_to(&mut self, deck: &str, role: &str) -> Option<bool> {
+        let d = self.deck(deck)?;
         let on = self.is_role_audible(deck, role);
-        self.set_role_muted(deck, role, on)
+        let after = crate::deck::perform::toggle_role(&d.disabled_roles, role, on)?;
+        self.set_role_muted(deck, role, !after).then_some(after)
     }
 
     /// `Deck.setRoleDisabled`: disable a role (left out of every project loaded from now on, and

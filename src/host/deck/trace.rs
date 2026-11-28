@@ -679,9 +679,13 @@ impl Engine {
                 )
             }
             X::ToggleRole { deck, role } => {
-                let on = self
-                    .deck(deck)
-                    .is_some_and(|x| crate::control::controller::DeckView::is_role_on(x, role));
+                // after the toggle: what it set (the mute mirror is a block behind and would
+                // still say the state from before). Nothing sent (a disabled role, which stays
+                // off): the state the role is in, unchanged.
+                let on = self.role_toggled.unwrap_or_else(|| {
+                    self.deck(deck)
+                        .is_some_and(|x| crate::control::controller::DeckView::is_role_on(x, role))
+                });
                 (
                     format!("role:{deck}:{role}"),
                     said(format!("{role} {} on {deck}", on_off(on))),

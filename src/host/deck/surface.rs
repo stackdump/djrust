@@ -560,7 +560,8 @@ impl Engine {
                 }
             }
             Action::ToggleRole { deck, role } => {
-                self.toggle_role(&deck, &role);
+                // the trace reads what the toggle set: the mirror still has the old state
+                self.role_toggled = self.toggle_role_to(&deck, &role);
             }
             Action::ToggleStem { deck, role } => self.toggle_stem(&deck, &role),
             Action::Macro { deck, id } => {
@@ -1018,12 +1019,14 @@ impl SurfaceHost for Engine {
             let via = self.trace_via.clone();
             let focus_before = self.focus.clone();
             let before = self.trace.as_ref().map_or(0, Vec::len);
+            self.role_toggled = None;
             self.apply_action(action.clone());
             // what the action traced itself (a target that performs a clip move, say): its
             // description then carries no op of its own
             self.surface_traced = self.trace.as_ref().map_or(0, Vec::len) - before;
             self.trace_control(&action, &via, &focus_before);
             self.surface_traced = 0;
+            self.role_toggled = None;
         } else {
             self.apply_action(action);
         }
