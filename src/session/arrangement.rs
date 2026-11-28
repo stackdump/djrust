@@ -138,10 +138,16 @@ impl ArrangeOp {
                 start,
             });
         }
+        // a deck's cue (`DeckAction::Cue`: `{"op":"cue","deck":"A"}`) and the live `cue` (the headphones: `pfl`, `mix`,
+        // `level`, `input`) share a name. A `cue` naming a deck and none of the live one's keys would do nothing as a live
+        // op, so it is the deck's: else a saved action log replays every CUE press as nothing
+        let deck_cue = v.get("op").and_then(JsonValue::as_str) == Some("cue")
+            && v.get("deck").is_some()
+            && ["pfl", "mix", "level", "input"].iter().all(|k| v.get(k).is_none());
         if let Some(m) = v
             .get("op")
             .and_then(JsonValue::as_str)
-            .filter(|m| LIVE_METHODS.contains(m))
+            .filter(|m| LIVE_METHODS.contains(m) && !deck_cue)
         {
             let mut params = JsonObject::new();
             for (k, x) in v.as_object()?.iter() {
@@ -490,6 +496,22 @@ mod tests {
         assert_eq!(op.json().get("op").and_then(JsonValue::as_str), Some("trick"));
         // an op that is neither a DeckAction nor a live method is still refused
         assert!(ArrangeOp::from_json(&JsonValue::parse(r#"{"op":"nope"}"#).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_deck_cue_and_the_live_cue_both_round_trip() {
+        // the deck's CUE and the headphones' `cue` are both written `"op":"cue"`
+        let deck = ArrangeOp::Deck(DeckAction::Cue { deck: "A".into() });
+        assert_eq!(ArrangeOp::from_json(&deck.json()), Some(deck.clone()));
+        let pfl = ArrangeOp::Live {
+            method: "cue".into(),
+            params: JsonValue::parse(r#"{"deck":"B","pfl":true}"#).unwrap(),
+        };
+        assert_eq!(ArrangeOp::from_json(&pfl.json()), Some(pfl.clone()));
+        for live in [r#"{"op":"cue","mix":0.5}"#, r#"{"op":"cue","level":0.8}"#, r#"{"op":"cue","input":"Mic","pfl":true}"#, r#"{"op":"cue"}"#] {
+            let op = ArrangeOp::from_json(&JsonValue::parse(live).unwrap()).unwrap();
+            assert!(matches!(&op, ArrangeOp::Live { method, .. } if method == "cue"), "{live}: {op:?}");
+        }
     }
 
     #[test]
