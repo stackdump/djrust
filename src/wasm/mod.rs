@@ -188,8 +188,11 @@ impl Dj {
         self.renderer.render_block(&mut left[..n], &mut right[..n]);
     }
 
-    /// Housekeeping, about every 10 ms: the beat clock, landed composes, song ends.
+    /// Housekeeping, about every 10 ms: the beat clock, landed composes, song ends, and what `Rig::tick` services before
+    /// them (as the booth and the offline render do): the tricks', vocoders' and histories' tempo, and the engaged effects
+    /// (a macro's start on its bar and its end after its bars; without it a `Bars(n)` engagement never ends here).
     pub fn tick(&mut self) {
+        self.engine.service_jogs();
         self.engine.service();
         self.engine.service_loops();
     }
