@@ -46,6 +46,7 @@ pub mod audible;
 pub mod audition;
 pub mod aux;
 pub mod engage;
+pub mod fire;
 pub mod slot_fx;
 pub mod post_bus;
 pub mod inserts;
