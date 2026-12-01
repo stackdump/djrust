@@ -1458,7 +1458,7 @@ impl Engine {
     }
 
     /// `x`, let go of: freed now, or a piece to free later.
-    pub(crate) fn let_go<T: std::any::Any>(&mut self, x: T) {
+    pub(crate) fn let_go<T: std::any::Any + Send>(&mut self, x: T) {
         match self.free_later.as_mut() {
             Some(f) => f.push(x),
             None => drop(x),

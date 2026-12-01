@@ -30,7 +30,9 @@ use super::engine::{Engine, Renderer};
 pub const SHRINK: usize = 128;
 
 /// Something freed a bit at a time.
-trait Shrink {
+/// `Send`: what is waiting to be freed is part of the engine, and an app moves the engine between threads (djmobile's
+/// `Player` is a uniffi object, Send + Sync).
+trait Shrink: Send {
     /// Free about [`SHRINK`] entries' worth. True once it is all freed.
     fn shrink(&mut self) -> bool;
 }
@@ -38,7 +40,7 @@ trait Shrink {
 /// Freed in one go.
 struct Whole<T>(Option<T>);
 
-impl<T> Shrink for Whole<T> {
+impl<T: Send> Shrink for Whole<T> {
     fn shrink(&mut self) -> bool {
         self.0 = None;
         true
@@ -149,7 +151,7 @@ pub struct Pieces {
 
 impl Pieces {
     /// Anything, as one piece.
-    pub fn push<T: Any>(&mut self, x: T) {
+    pub fn push<T: Any + Send>(&mut self, x: T) {
         self.pieces.push(Piece { name: core::any::type_name::<T>(), thing: Box::new(Whole(Some(x))) });
     }
 
