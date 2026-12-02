@@ -1,0 +1,79 @@
+#! beatscript 2
+tempo 140
+key em
+let vox_a = e4! ~ e4 ~ g4! ~ e4 ~ d4 ~ b3 ~ e4! ~ ~ ~
+let vox_b = b3! ~ d4 ~ e4! ~ ~ ~ g4! ~ e4 ~ d4 ~ ~ ~
+section t1_synth_vowel 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/aa/ /aa/ /aa/ /aa/ / /aa/ /aa/ /aa/" on melody voice=robot
+}
+section r_sa 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/s aa/ /s aa/ /s aa/ /s aa/ / /s aa/ /s aa/ /s aa/" on melody voice=robot
+}
+section r_ka 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/k aa/ /k aa/ /k aa/ /k aa/ / /k aa/ /k aa/ /k aa/" on melody voice=robot
+}
+section r_ta 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/t aa/ /t aa/ /t aa/ /t aa/ / /t aa/ /t aa/ /t aa/" on melody voice=robot
+}
+section r_sha 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/sh aa/ /sh aa/ /sh aa/ /sh aa/ / /sh aa/ /sh aa/ /sh aa/" on melody voice=robot
+}
+section r_fa 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/f aa/ /f aa/ /f aa/ /f aa/ / /f aa/ /f aa/ /f aa/" on melody voice=robot
+}
+section r_za 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/z aa/ /z aa/ /z aa/ /z aa/ / /z aa/ /z aa/ /z aa/" on melody voice=robot
+}
+section r_cha 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/ch aa/ /ch aa/ /ch aa/ /ch aa/ / /ch aa/ /ch aa/ /ch aa/" on melody voice=robot
+}
+section r_ha 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/h aa/ /h aa/ /h aa/ /h aa/ / /h aa/ /h aa/ /h aa/" on melody voice=robot
+}
+section r_as 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/aa s/ /aa s/ /aa s/ /aa s/ / /aa s/ /aa s/ /aa s/" on melody voice=robot
+}
+section tb_sa 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/s aa/ /s aa/ /s aa/ /s aa/ / /s aa/ /s aa/ /s aa/" on melody voice=talkbox
+}
+section tb_vowel 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/aa/ /aa/ /aa/ /aa/ / /aa/ /aa/ /aa/" on melody voice=talkbox
+}
+section an_sa 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/s aa/ /s aa/ /s aa/ /s aa/ / /s aa/ /s aa/ /s aa/" on melody voice=android
+}
+section an_vowel 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/aa/ /aa/ /aa/ /aa/ / /aa/ /aa/ /aa/" on melody voice=android
+}
+section rc_sa 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "/s aa/ /s aa/ /s aa/ /s aa/ / /s aa/ /s aa/ /s aa/" on melody voice=robot-choir
+}
+section r_lyric 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "acid in the dark / take me high-er" on melody voice=robot
+}
+section tb_fb 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing @feel_the_bass on melody voice=talkbox
+}
+section an_hu 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing @hands_up on melody voice=android
+}
+arrange t1_synth_vowel r_sa r_ka r_ta r_sha r_fa r_za r_cha r_ha r_as tb_sa tb_vowel an_sa an_vowel rc_sa r_lyric tb_fb an_hu
+end
