@@ -525,6 +525,12 @@ impl Default for OnsetShape {
     }
 }
 
+/// A fricative's noise band, as multiples of its `fric_hz`: s (5 kHz) sounds 4-8.5 kHz, sh (2.6 kHz)
+/// 2.1-4.4 kHz. Before, it was high-passed only, so an s was white noise from 5 kHz to Nyquist: a
+/// hi-hat's or a crash's spectrum.
+const FRIC_LO: f64 = 0.8;
+const FRIC_HI: f64 = 1.7;
+
 /// The vowel of a consonant on its own (a cluster member): no nucleus, noise only.
 pub const NO_VOWEL: u8 = u8::MAX;
 
@@ -1084,6 +1090,15 @@ impl NoiseFilter {
             (1.0 - alpha) / a0,
         ];
     }
+    /// A low-pass (the top of a sibilant's band).
+    fn set_low(&mut self, fc: f64, q: f64, sr: f64) {
+        let w = 2.0 * PI * fc.clamp(20.0, 0.45 * sr) / sr;
+        let (cw, sw) = (libm::cos(w), libm::sin(w));
+        let alpha = sw / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let b = (1.0 - cw) / 2.0;
+        self.c = [b / a0, (1.0 - cw) / a0, b / a0, -2.0 * cw / a0, (1.0 - alpha) / a0];
+    }
     #[inline]
     fn tick(&mut self, x: f64) -> f64 {
         let c = self.c;
@@ -1195,6 +1210,8 @@ pub struct FormantVoice {
     nucleus: bool,
     burst: NoiseFilter,
     fric: NoiseFilter,
+    /// The sibilant band's top: a real s is a 4-8 kHz band, not everything above 5 kHz (a cymbal).
+    fric_lp: NoiseFilter,
     voicing: f64,
     murmur_lp: f64,
     /// 1 / the cascade's gain at F1 (for an even level across vowels).
@@ -1228,6 +1245,7 @@ impl FormantVoice {
             nucleus: true,
             burst: NoiseFilter::default(),
             fric: NoiseFilter::default(),
+            fric_lp: NoiseFilter::default(),
             voicing: 1.0,
             murmur_lp: 0.0,
             norm: 1.0,
@@ -1321,7 +1339,7 @@ impl FormantVoice {
             self.burst.set(false, os.burst_hz * shift, 1.2, sr);
         }
         if os.fricative > 0.0 {
-            self.fric.set(true, os.fric_hz, 0.7, sr);
+            self.set_fric(os.fric_hz, sr);
         }
         if !self.sounding {
             for bank in self.banks.iter_mut() {
@@ -1545,7 +1563,7 @@ impl FormantVoice {
         }
         if os.fricative > 0.0 && t_ms < os.gap_ms + 15.0 {
             let e = (t_ms / 10.0).min(1.0) * (1.0 - ((t_ms - os.gap_ms) / 15.0).clamp(0.0, 1.0));
-            hiss += self.fric.tick(noise) * os.fricative * e;
+            hiss += self.fric_lp.tick(self.fric.tick(noise)) * os.fricative * e;
         }
         // the coda's noise: a stop's burst after its closure, a fricative's hiss
         if c_ms >= 0.0 {
@@ -1559,7 +1577,7 @@ impl FormantVoice {
             if cs.fricative > 0.0 {
                 let e = ((c_ms - 8.0) / 12.0).clamp(0.0, 1.0)
                     * (1.0 - ((c_ms - self.coda.duration_ms() + 20.0) / 20.0).clamp(0.0, 1.0));
-                hiss += self.fric.tick(noise) * cs.fricative * e;
+                hiss += self.fric_lp.tick(self.fric.tick(noise)) * cs.fricative * e;
             }
         }
         self.t = self.t.saturating_add(1);
@@ -1567,6 +1585,12 @@ impl FormantVoice {
             self.coda_t = self.coda_t.map(|c| c.saturating_add(1));
         }
         y * p.level + hiss
+    }
+
+    /// A sibilant's band around `hz`: high-passed at [`FRIC_LO`] × and low-passed at [`FRIC_HI`] ×.
+    fn set_fric(&mut self, hz: f64, sr: f64) {
+        self.fric.set(true, hz * FRIC_LO, 0.7, sr);
+        self.fric_lp.set_low(hz * FRIC_HI, 0.7, sr);
     }
 
     /// The note is being let go: close on its coda, if it has one. Returns how long the
@@ -1589,7 +1613,7 @@ impl FormantVoice {
             self.burst.set(false, cs.burst_hz * shift, 1.2, sr);
         }
         if cs.fricative > 0.0 {
-            self.fric.set(true, cs.fric_hz, 0.7, sr);
+            self.set_fric(cs.fric_hz, sr);
         }
         self.coda.duration_ms()
     }
