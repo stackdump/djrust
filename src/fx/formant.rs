@@ -422,13 +422,14 @@ impl Onset {
             },
             Onset::Sh => OnsetShape {
                 gap_ms: 70.0,
-                fricative: 0.55,
+                // a narrower band than s's: louder per hertz to stay about as loud (sh is ~9 dB under its vowel)
+                fricative: 0.8,
                 fric_hz: 2600.0,
                 ..o
             },
             Onset::Zh => OnsetShape {
                 gap_ms: 60.0,
-                fricative: 0.32,
+                fricative: 0.45,
                 fric_hz: 2400.0,
                 voice_bar: 0.55,
                 murmur_ms: 60.0,
@@ -442,7 +443,8 @@ impl Onset {
             },
             Onset::Dh => OnsetShape {
                 gap_ms: 35.0,
-                fricative: 0.10,
+                // band-limited and shorter now: up from 0.10 so a little hiss is still there
+                fricative: 0.2,
                 fric_hz: 6000.0,
                 voice_bar: 0.6,
                 murmur_ms: 35.0,
@@ -456,7 +458,7 @@ impl Onset {
                 burst: 0.45,
                 burst_hz: 3200.0,
                 burst_first: true,
-                fricative: 0.5,
+                fricative: 0.7,
                 fric_hz: 2800.0,
                 ..o
             },
@@ -465,7 +467,7 @@ impl Onset {
                 burst: 0.30,
                 burst_hz: 3000.0,
                 burst_first: true,
-                fricative: 0.30,
+                fricative: 0.42,
                 fric_hz: 2600.0,
                 voice_bar: 0.5,
                 murmur_ms: 65.0,
@@ -789,6 +791,10 @@ pub struct VoiceParams {
     pub breath: f64,
     /// Output level.
     pub level: f64,
+    /// The consonants' noise (a fricative's hiss, a stop's burst) against the voice, 0..2; 1 as the
+    /// onset table has it. Not lifted by `level`. A choir's glottal voices are quieter than a saw,
+    /// so its presets turn it down to keep an s about 12 dB under the vowel.
+    pub consonants: f64,
 }
 
 impl Default for VoiceParams {
@@ -810,6 +816,7 @@ impl Default for VoiceParams {
             drift: 0.0,
             breath: 0.0,
             level: 1.0,
+            consonants: 1.0,
         }
     }
 }
@@ -852,6 +859,7 @@ const fn p(
         drift,
         breath,
         level: 1.0,
+        consonants: 1.0,
     }
 }
 
@@ -913,66 +921,82 @@ pub const PRESETS: [VoicePreset; 8] = [
     VoicePreset {
         name: "choir-aah",
         summary: "six glottal voices singing aah, a slow vibrato that comes in late",
-        params: p(
-            Source::Glottal,
-            Topology::Cascade,
-            5.0,
-            90.0,
-            0.0,
-            (5.0, 22.0, 300.0),
-            6,
-            14.0,
-            6.0,
-            0.08,
-        ),
+        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
+        params: VoiceParams {
+            consonants: 0.7,
+            ..p(
+                Source::Glottal,
+                Topology::Cascade,
+                5.0,
+                90.0,
+                0.0,
+                (5.0, 22.0, 300.0),
+                6,
+                14.0,
+                6.0,
+                0.08,
+            )
+        },
     },
     VoicePreset {
         name: "choir-ooh",
         summary: "six glottal voices singing ooh, darker and rounder",
-        params: p(
-            Source::Glottal,
-            Topology::Cascade,
-            6.0,
-            110.0,
-            -0.5,
-            (4.8, 20.0, 300.0),
-            6,
-            12.0,
-            6.0,
-            0.06,
-        ),
+        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
+        params: VoiceParams {
+            consonants: 0.8,
+            ..p(
+                Source::Glottal,
+                Topology::Cascade,
+                6.0,
+                110.0,
+                -0.5,
+                (4.8, 20.0, 300.0),
+                6,
+                12.0,
+                6.0,
+                0.06,
+            )
+        },
     },
     VoicePreset {
         name: "soprano",
         summary: "a bright choir: formants up four semitones",
-        params: p(
-            Source::Glottal,
-            Topology::Cascade,
-            5.0,
-            80.0,
-            4.0,
-            (5.5, 28.0, 250.0),
-            4,
-            10.0,
-            5.0,
-            0.1,
-        ),
+        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
+        params: VoiceParams {
+            consonants: 0.7,
+            ..p(
+                Source::Glottal,
+                Topology::Cascade,
+                5.0,
+                80.0,
+                4.0,
+                (5.5, 28.0, 250.0),
+                4,
+                10.0,
+                5.0,
+                0.1,
+            )
+        },
     },
     VoicePreset {
         name: "bass-choir",
         summary: "a deep choir: formants down three semitones",
-        params: p(
-            Source::Glottal,
-            Topology::Cascade,
-            6.0,
-            120.0,
-            -3.0,
-            (4.5, 15.0, 350.0),
-            5,
-            10.0,
-            5.0,
-            0.05,
-        ),
+        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
+        params: VoiceParams {
+            consonants: 0.45,
+            ..p(
+                Source::Glottal,
+                Topology::Cascade,
+                6.0,
+                120.0,
+                -3.0,
+                (4.5, 15.0, 350.0),
+                5,
+                10.0,
+                5.0,
+                0.05,
+            )
+        },
     },
     VoicePreset {
         name: "talkbox",
@@ -1599,7 +1623,7 @@ impl FormantVoice {
         if self.coda_t.is_some() {
             self.coda_t = self.coda_t.map(|c| c.saturating_add(1));
         }
-        y * p.level + hiss
+        y * p.level + hiss * p.consonants.clamp(0.0, 2.0)
     }
 
     /// A sibilant's band around `hz`: high-passed at [`FRIC_LO`] × and low-passed at [`FRIC_HI`] ×.
@@ -2154,11 +2178,14 @@ mod tests {
                     assert!(early > 0.5 * e, "{o:?}: a stop's energy comes early ({early} of {e})");
                 }
                 Onset::F | Onset::S | Onset::Sh | Onset::Th => {
-                    assert!(zcr(&x) > 0.3 && harmonics(&x) < 1e-4, "{o:?}: a voiceless fricative is bright noise (zero crossings {})", zcr(&x));
+                    // a band of noise: sh's 2.1-4.4 kHz crosses zero ~0.18 a sample at 48 kHz, s's 4-8.5 kHz
+                    // more (0.3 was white noise above 5 kHz: a hat, not an s)
+                    assert!(zcr(&x) > 0.15 && harmonics(&x) < 1e-4, "{o:?}: a voiceless fricative is bright noise (zero crossings {})", zcr(&x));
                 }
                 Onset::V | Onset::Z | Onset::Zh | Onset::Dh => {
-                    // shaped noise over a voice bar
-                    assert!(zcr(&x) > 0.1 && harmonics(&x) > 1e-4, "{o:?}: a voiced fricative is noise and a buzz (zero crossings {})", zcr(&x));
+                    // shaped noise over a voice bar: zh's noise is a 1.9-4.1 kHz band under a 110 Hz buzz (zero
+                    // crossings ~0.085), dh's a weak 4.8-10 kHz band (it shows as energy over 3 kHz instead)
+                    assert!((zcr(&x) > 0.06 || brightness(&x) > 0.02) && harmonics(&x) > 1e-4, "{o:?}: a voiced fricative is noise and a buzz (zero crossings {}, brightness {})", zcr(&x), brightness(&x));
                 }
                 Onset::H => {
                     // breath through the tract: noise, no voice
