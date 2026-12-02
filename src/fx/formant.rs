@@ -285,8 +285,8 @@ impl Onset {
             Onset::M | Onset::N | Onset::Ng => 70.0,
             Onset::L | Onset::R | Onset::W | Onset::Y => 60.0,
             Onset::H => 50.0,
-            Onset::Ch | Onset::Jh => 95.0,
-            _ => 85.0,
+            Onset::Ch | Onset::Jh => 80.0,
+            _ => 65.0,
         }
     }
 
@@ -386,7 +386,7 @@ impl Onset {
             },
             // fricative and aspirate: noise first, voicing after
             Onset::S => OnsetShape {
-                gap_ms: 90.0,
+                gap_ms: 60.0,
                 fricative: 0.5,
                 fric_hz: 5000.0,
                 ..o
@@ -399,7 +399,7 @@ impl Onset {
             // fricatives: f and th are weak and broad, s and sh strong; the voiced ones buzz
             // quietly under the noise
             Onset::F => OnsetShape {
-                gap_ms: 70.0,
+                gap_ms: 55.0,
                 fricative: 0.30,
                 fric_hz: 6500.0,
                 ..o
@@ -413,29 +413,29 @@ impl Onset {
                 ..o
             },
             Onset::Z => OnsetShape {
-                gap_ms: 70.0,
+                gap_ms: 55.0,
                 fricative: 0.32,
                 fric_hz: 5200.0,
                 voice_bar: 0.55,
-                murmur_ms: 70.0,
+                murmur_ms: 55.0,
                 ..o
             },
             Onset::Sh => OnsetShape {
-                gap_ms: 100.0,
+                gap_ms: 70.0,
                 fricative: 0.55,
                 fric_hz: 2600.0,
                 ..o
             },
             Onset::Zh => OnsetShape {
-                gap_ms: 75.0,
+                gap_ms: 60.0,
                 fricative: 0.32,
                 fric_hz: 2400.0,
                 voice_bar: 0.55,
-                murmur_ms: 75.0,
+                murmur_ms: 60.0,
                 ..o
             },
             Onset::Th => OnsetShape {
-                gap_ms: 80.0,
+                gap_ms: 60.0,
                 fricative: 0.16,
                 fric_hz: 7000.0,
                 ..o
@@ -452,7 +452,7 @@ impl Onset {
             },
             // affricates: the burst first, then the noise
             Onset::Ch => OnsetShape {
-                gap_ms: 100.0,
+                gap_ms: 75.0,
                 burst: 0.45,
                 burst_hz: 3200.0,
                 burst_first: true,
@@ -461,14 +461,14 @@ impl Onset {
                 ..o
             },
             Onset::Jh => OnsetShape {
-                gap_ms: 85.0,
+                gap_ms: 65.0,
                 burst: 0.30,
                 burst_hz: 3000.0,
                 burst_first: true,
                 fricative: 0.30,
                 fric_hz: 2600.0,
                 voice_bar: 0.5,
-                murmur_ms: 85.0,
+                murmur_ms: 65.0,
                 ..o
             },
             // "ng": a nasal at the soft palate
@@ -530,6 +530,18 @@ impl Default for OnsetShape {
 /// hi-hat's or a crash's spectrum.
 const FRIC_LO: f64 = 0.8;
 const FRIC_HI: f64 = 1.7;
+/// A fricative's noise rises over this, ms, and falls over [`FRIC_FALL_MS`], the fall starting
+/// [`FRIC_OVERLAP_MS`] before voicing so the two cross-fade.
+const FRIC_RISE_MS: f64 = 20.0;
+const FRIC_FALL_MS: f64 = 25.0;
+const FRIC_OVERLAP_MS: f64 = 12.0;
+
+/// 0 below 0, 1 above 1, a smooth S between.
+#[inline]
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
 
 /// The vowel of a consonant on its own (a cluster member): no nucleus, noise only.
 pub const NO_VOWEL: u8 = u8::MAX;
@@ -1561,8 +1573,11 @@ impl FormantVoice {
                 hiss += self.burst.tick(noise) * os.burst * e;
             }
         }
-        if os.fricative > 0.0 && t_ms < os.gap_ms + 15.0 {
-            let e = (t_ms / 10.0).min(1.0) * (1.0 - ((t_ms - os.gap_ms) / 15.0).clamp(0.0, 1.0));
+        if os.fricative > 0.0 && t_ms < os.gap_ms + FRIC_FALL_MS - FRIC_OVERLAP_MS {
+            // a sung s swells and hands over to the vowel; a hat's hit is instant and flat. Rise
+            // smoothly, fall smoothly across the voicing's start
+            let e = smooth(t_ms / FRIC_RISE_MS)
+                * (1.0 - smooth((t_ms - os.gap_ms + FRIC_OVERLAP_MS) / FRIC_FALL_MS));
             hiss += self.fric_lp.tick(self.fric.tick(noise)) * os.fricative * e;
         }
         // the coda's noise: a stop's burst after its closure, a fricative's hiss
@@ -1575,8 +1590,8 @@ impl FormantVoice {
                 }
             }
             if cs.fricative > 0.0 {
-                let e = ((c_ms - 8.0) / 12.0).clamp(0.0, 1.0)
-                    * (1.0 - ((c_ms - self.coda.duration_ms() + 20.0) / 20.0).clamp(0.0, 1.0));
+                let e = smooth((c_ms - 8.0) / FRIC_RISE_MS)
+                    * (1.0 - smooth((c_ms - self.coda.duration_ms() + FRIC_FALL_MS) / FRIC_FALL_MS));
                 hiss += self.fric_lp.tick(self.fric.tick(noise)) * cs.fricative * e;
             }
         }
