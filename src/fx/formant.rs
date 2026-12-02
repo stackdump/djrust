@@ -1528,7 +1528,10 @@ impl FormantVoice {
             self.murmur_lp += (y - self.murmur_lp) * (1.0 - libm::exp(-2.0 * PI * 400.0 / sr));
             y = y * (1.0 - murmur) + self.murmur_lp * murmur;
         }
-        // the burst and the sibilant, outside the tract
+        // the burst and the sibilant, outside the tract: summed apart from the voice, so the
+        // preset's makeup `level` (talkbox 8, android 4.5, there to lift a quiet parallel tract)
+        // does not lift the hiss with it
+        let mut hiss = 0.0;
         if os.burst > 0.0 {
             let at = if os.aspirate > 0.0 || os.burst_first {
                 0.0
@@ -1537,12 +1540,12 @@ impl FormantVoice {
             };
             if t_ms >= at && t_ms < at + 12.0 {
                 let e = 1.0 - (t_ms - at) / 12.0;
-                y += self.burst.tick(noise) * os.burst * e;
+                hiss += self.burst.tick(noise) * os.burst * e;
             }
         }
         if os.fricative > 0.0 && t_ms < os.gap_ms + 15.0 {
             let e = (t_ms / 10.0).min(1.0) * (1.0 - ((t_ms - os.gap_ms) / 15.0).clamp(0.0, 1.0));
-            y += self.fric.tick(noise) * os.fricative * e;
+            hiss += self.fric.tick(noise) * os.fricative * e;
         }
         // the coda's noise: a stop's burst after its closure, a fricative's hiss
         if c_ms >= 0.0 {
@@ -1550,20 +1553,20 @@ impl FormantVoice {
             if cs.burst > 0.0 {
                 let at = if cs.burst_first { 0.0 } else { release };
                 if c_ms >= at && c_ms < at + 12.0 {
-                    y += self.burst.tick(noise) * cs.burst * (1.0 - (c_ms - at) / 12.0);
+                    hiss += self.burst.tick(noise) * cs.burst * (1.0 - (c_ms - at) / 12.0);
                 }
             }
             if cs.fricative > 0.0 {
                 let e = ((c_ms - 8.0) / 12.0).clamp(0.0, 1.0)
                     * (1.0 - ((c_ms - self.coda.duration_ms() + 20.0) / 20.0).clamp(0.0, 1.0));
-                y += self.fric.tick(noise) * cs.fricative * e;
+                hiss += self.fric.tick(noise) * cs.fricative * e;
             }
         }
         self.t = self.t.saturating_add(1);
         if self.coda_t.is_some() {
             self.coda_t = self.coda_t.map(|c| c.saturating_add(1));
         }
-        y * p.level
+        y * p.level + hiss
     }
 
     /// The note is being let go: close on its coda, if it has one. Returns how long the
