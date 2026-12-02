@@ -246,7 +246,7 @@ Columns:
     3 kHz for the weak dh).
 - `tests/voice.rs` (djrust): 9 passed.
 - BeatScript `vocal_distinct` and `djlive ext_sing`, against this branch: 10 and 33 passed.
-- FULL_SUITE_RESULT
+- Full `cargo test` (djrust, all 247 test binaries): all pass. On the first run `insert_fx_rt::toggling_inserts_while_rendering_allocates_nothing_and_never_underruns` failed once while a release build was using every core. It is a real-time underrun test that never touches the formant voice. Alone, it passed 3 times out of 3, and the whole suite passed on the rerun.
 
 ## 5. To land it (not done here)
 
