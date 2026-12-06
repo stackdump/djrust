@@ -1030,7 +1030,7 @@ impl SurfaceController {
                 }
             }
             K::Unbound => {}
-            K::OneShot | K::LoopFile | K::Transpose | K::LoopRoot | K::MapPreset | K::KeyMode | K::KeyDeck | K::VoxPage | K::Td3ClockSource | K::MidiOut | K::InputLatency | K::LoopRoute | K::ClipToDeck | K::CopyDeck | K::Vocoder | K::VocoderSwitch | K::VocoderKeys | K::Freeze | K::FreezeKnob | K::HistorySnap | K::HistoryJog | K::Trick | K::TrickKnob | K::HeosVolume | K::HeosMute | K::AutoNextBars | K::AuxSend | K::AuxReturn | K::AuxFx | K::AuxMute | K::PostToggle | K::PostPreset => {
+            K::OneShot | K::LoopFile | K::Transpose | K::LoopRoot | K::MapPreset | K::KeyMode | K::KeyDeck | K::VoxPage | K::Td3ClockSource | K::MidiOut | K::InputLatency | K::LoopRoute | K::ClipToDeck | K::CopyDeck | K::Vocoder | K::VocoderSwitch | K::VocoderKeys | K::Freeze | K::FreezeKnob | K::HistorySnap | K::HistoryJog | K::Trick | K::TrickKnob | K::HeosVolume | K::HeosMute | K::AutoNextBars | K::AuxSend | K::AuxReturn | K::AuxFx | K::AuxMute | K::PostToggle | K::PostPreset | K::StemSelect | K::StemSolo => {
                 // keys send a release too (the host may care), knobs every move; pads only act
                 // on press
                 if press

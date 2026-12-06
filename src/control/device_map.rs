@@ -52,6 +52,12 @@ impl Binding {
             K::SoundNext => format!("next sound palette{on}"),
             K::RoleMute => format!("mute {role}{on}"),
             K::StemMute => format!("STEMS {role} (mute group){on}"),
+            K::StemSolo => format!("STEM {} solo{on}", self.args.get("stem").map_or("?", String::as_str)),
+            K::StemSelect => format!(
+                "STEM {}{}{on}",
+                self.args.get("stem").map_or("?", String::as_str),
+                if self.args.get("mode").is_some_and(|m| m == "add") { " in/out" } else { " (select)" }
+            ),
             K::Macro => format!("macro {macro_id}{on}"),
             K::Stinger => format!("stinger {}{on}", slot + 1),
             K::Sync => format!(

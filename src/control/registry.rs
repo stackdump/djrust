@@ -74,6 +74,18 @@ const ROLE: ParamSpec = ParamSpec {
     ],
     help: "the part",
 };
+const STEM_PICK: ParamSpec = ParamSpec {
+    kind: ParamKind::Arg,
+    name: "stem",
+    choices: &["drums", "bass", "other", "vocals"],
+    help: "the stems deck's layer",
+};
+const STEM_MODE: ParamSpec = ParamSpec {
+    kind: ParamKind::Arg,
+    name: "mode",
+    choices: &["solo", "add"],
+    help: "solo (default): that layer alone, the others muted but running; add: that layer in or out of what sounds",
+};
 const MACRO: ParamSpec = ParamSpec {
     kind: ParamKind::Macro,
     name: "macro",
@@ -498,6 +510,8 @@ pub fn info(k: DJActionKind) -> TargetInfo {
             K::SoundNext => ("Next sound (palette)", "Song", Trigger, &[DECK]),
             K::RoleMute => ("Mute a part", "Song", Trigger, &[DECK, ROLE]),
             K::StemMute => ("Mute a stem group", "Song", Trigger, &[DECK, ROLE]),
+            K::StemSelect => ("Select a stem (stems deck)", "Song", Trigger, &[DECK, STEM_PICK, STEM_MODE]),
+            K::StemSolo => ("Solo a stem (stems deck)", "Song", Trigger, &[DECK, STEM_PICK]),
             K::Macro => ("Macro", "Macros", Trigger, &[DECK, MACRO]),
             K::MasterFx => ("Master FX", "FX", Cont, &[DECK, MACRO]),
             K::ReverbWet => ("Reverb wet", "FX", Cont, &[DECK]),
@@ -638,6 +652,8 @@ mod tests {
             (K::AuxMute, "auxMute"),
             (K::PostToggle, "postToggle"),
             (K::PostPreset, "postPreset"),
+            (K::StemSelect, "stemSelect"),
+            (K::StemSolo, "stemSolo"),
         ] {
             assert_eq!(k.raw(), raw);
             assert_eq!(DJActionKind::from_raw(raw), Some(k));
@@ -658,6 +674,8 @@ mod tests {
         assert!(fits(ControlShape::Button, &info(K::AuxMute)));
         assert!(fits(ControlShape::Button, &info(K::PostToggle)));
         assert!(fits(ControlShape::Button, &info(K::PostPreset)));
+        assert!(fits(ControlShape::Button, &info(K::StemSelect)));
+        assert!(fits(ControlShape::Button, &info(K::StemSolo)));
         assert!(families().contains(&"Post"));
         assert!(fits(ControlShape::Absolute, &info(K::HeosVolume)));
         assert!(fits(ControlShape::Button, &info(K::HeosMute)));
