@@ -1,0 +1,58 @@
+#! beatscript 2
+#! name: klatt-voice-ab
+# The same s-, k- and vowel-heavy lines on voice-robot, voice-talkbox and the Klatt voice's
+# two presets (klatt, klatt-robot): an A/B of the sung voice (djrust feat/klatt-voice).
+tempo 140
+key em
+let vox_a = e4! ~ e4 ~ g4! ~ e4 ~ d4 ~ b3 ~ e4! ~ ~ ~
+let vox_b = b3! ~ d4 ~ e4! ~ ~ ~ g4! ~ e4 ~ d4 ~ ~ ~
+section rb_s 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "she sells six sea shells so sweet / slow sun sets on the sea" on melody voice=robot
+}
+section rb_k 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "kick it back and keep it cool / come on crank the kick drum" on melody voice=robot
+}
+section rb_v 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "oh ah oh ah oh ah oh / ooh ah ooh ah ooh ah" on melody voice=robot
+}
+section tb_s 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "she sells six sea shells so sweet / slow sun sets on the sea" on melody voice=talkbox
+}
+section tb_k 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "kick it back and keep it cool / come on crank the kick drum" on melody voice=talkbox
+}
+section tb_v 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "oh ah oh ah oh ah oh / ooh ah ooh ah ooh ah" on melody voice=talkbox
+}
+section kl_s 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "she sells six sea shells so sweet / slow sun sets on the sea" on melody voice=klatt
+}
+section kl_k 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "kick it back and keep it cool / come on crank the kick drum" on melody voice=klatt
+}
+section kl_v 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "oh ah oh ah oh ah oh / ooh ah ooh ah ooh ah" on melody voice=klatt
+}
+section kr_s 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "she sells six sea shells so sweet / slow sun sets on the sea" on melody voice=klatt-robot
+}
+section kr_k 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "kick it back and keep it cool / come on crank the kick drum" on melody voice=klatt-robot
+}
+section kr_v 2 bars {
+  deck B: melody <vox_a vox_b> vel=30
+  deck B: sing "oh ah oh ah oh ah oh / ooh ah ooh ah ooh ah" on melody voice=klatt-robot
+}
+arrange rb_s rb_k rb_v tb_s tb_k tb_v kl_s kl_k kl_v kr_s kr_k kr_v
+end
