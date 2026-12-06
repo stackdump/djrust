@@ -829,6 +829,13 @@ pub struct VoiceParams {
     /// vowel lands nearer the step (1: voicing about 15 ms after the strike).
     #[cfg_attr(feature = "transfer", serde(default))]
     pub preutter: f64,
+    /// The tract's losses, 0..3 (0: Klatt's 1980 bandwidths as the vowel table has them): wider
+    /// formants, more so from F3 up and on a high note, F1 damped while the glottis is open, and
+    /// faster again as the voice closes on a coda (`klatt::damped_bw`). What takes the ring out of
+    /// the Klatt voice: [`klatt::DAMPING_LIGHT`], [`klatt::DAMPING_MEDIUM`] (the presets'),
+    /// [`klatt::DAMPING_HEAVY`].
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub tract_damping: f64,
 }
 
 impl Default for VoiceParams {
@@ -858,6 +865,7 @@ impl Default for VoiceParams {
             scoop: 0.0,
             vibrato_wander: 0.0,
             preutter: 0.0,
+            tract_damping: 0.0,
         }
     }
 }
@@ -908,6 +916,7 @@ const fn p(
         scoop: 0.0,
         vibrato_wander: 0.0,
         preutter: 0.0,
+        tract_damping: 0.0,
     }
 }
 
@@ -1078,6 +1087,7 @@ pub const PRESETS: [VoicePreset; 10] = [
             scoop: 70.0,
             vibrato_wander: 0.12,
             preutter: 0.5,
+            tract_damping: klatt::DAMPING_MEDIUM,
             ..p(
                 Source::Lf,
                 Topology::Klatt,
@@ -1100,6 +1110,7 @@ pub const PRESETS: [VoicePreset; 10] = [
             f1_track: 40.0,
             preutter: 0.85,
             bandwidth: 0.6,
+            tract_damping: klatt::DAMPING_MEDIUM,
             ..p(
                 Source::Lf,
                 Topology::Klatt,
@@ -1362,6 +1373,7 @@ pub struct FormantVoice {
 /// What the Klatt path keeps besides the voice's own (`fx::klatt`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "transfer", serde(default))]
 struct KlattState {
     shape: klatt::LfShape,
     /// The Rd and return-phase floor the shape was solved for (re-solved when either moves).
@@ -1387,6 +1399,10 @@ struct KlattState {
     wander_to: f64,
     /// The rate the lane drives the voice at (its pitch bend), last sample.
     rate: f64,
+    /// Per bank, F1's coefficients (a, b, c) with the glottis closed, then open (wider: the
+    /// open-phase damping of `tract_damping`), and which of them the bank's F1 runs now.
+    f1_coef: [[f64; 6]; 2],
+    f1_open: [bool; 2],
 }
 
 fn fric_row(f: Option<klatt::Frication>) -> [f64; 8] {
@@ -1920,23 +1936,50 @@ impl FormantVoice {
             f0,
             p.f1_track,
         );
+        // the tract's losses: every bandwidth wider (from F3 up the most, and on a high note), and
+        // wider again as the voice closes on its coda
+        let d = p.tract_damping.clamp(0.0, 3.0);
+        let closing = if self.coda_t.is_some() {
+            1.0 - self.voicing.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // (F1 lifted onto a high note's first harmonic is a singer's tuning, there to carry: its
+        // losses fade with the lift, so the high note keeps its level)
+        let f1_own = libm::exp2(self.cur[0]);
+        let lifted = if f1 > f1_own { f1_own / f1 } else { 1.0 };
+        let b1_own = b1;
+        let b1 = klatt::damped_bw(0, b1, f0, d * lifted, closing);
         let banks = if p.unison > 1 { 2 } else { 1 };
+        let switch = d > 0.0 && p.topology != Topology::Parallel;
         for (b, bank) in self.banks.iter_mut().enumerate().take(banks) {
             let m = if b == 0 { 1.0 - split } else { 1.0 + split };
             for (k, r) in bank.iter_mut().enumerate() {
                 let (f, bw) = match k {
                     0 => (f1, b1),
-                    1 => (f2, self.bw[1]),
-                    _ => (libm::exp2(self.cur[k]), self.bw[k]),
+                    1 => (f2, klatt::damped_bw(1, self.bw[1], f0, d, closing)),
+                    _ => (libm::exp2(self.cur[k]), klatt::damped_bw(k, self.bw[k], f0, d, closing)),
                 };
                 r.tune(f * m, bw, sr);
+            }
+            // F1 with the glottis open: its losses through the open glottis widen it (Klatt & Klatt 1990)
+            if switch {
+                let mut open = Resonator::default();
+                open.tune(f1 * m, klatt::open_b1(b1, d, lifted), sr);
+                let r = &bank[0];
+                self.kl.f1_coef[b] = [r.a, r.b, r.c, open.a, open.b, open.c];
+                if self.kl.f1_open[b] {
+                    bank[0].a = open.a;
+                    bank[0].b = open.b;
+                    bank[0].c = open.c;
+                }
             }
         }
         // a harmonic now sits on the raised F1: the vowel would jump up to ~25 dB on a high note.
         // Give most of it back, keeping the lift that makes a high note carry
-        let f1_own = libm::exp2(self.cur[0]);
-        let lift = if f1 > f1_own { libm::pow(f1_own / f1, 0.8) } else { 1.0 };
-        self.norm = (b1 / f1).clamp(0.02, 1.0) * 2.0 * lift;
+        let lift = libm::pow(lifted, 0.8);
+        // (on F1 as it was: a wider F1 is meant to take some level from the harmonic on its peak)
+        self.norm = (b1_own / f1).clamp(0.02, 1.0) * 2.0 * lift * klatt::damping_makeup(d, f0);
         // the parallel branch, only for a note with a consonant's noise
         let kl = &mut self.kl;
         let row = if self.coda_t.is_some() {
@@ -2070,8 +2113,21 @@ impl FormantVoice {
         // the cascade (or, chosen, the parallel vowel)
         let mut y = 0.0;
         let banks = if n > 1 { 2 } else { 1 };
+        let switch = p.tract_damping > 0.0 && p.topology != Topology::Parallel;
         for (b, x) in [x0, x1].into_iter().enumerate().take(banks) {
             let bank = &mut self.banks[b];
+            if switch {
+                // F1 runs on its open-glottis coefficients from the glottis's opening to its closing
+                let open = self.phase[b] < shape.te();
+                if open != self.kl.f1_open[b] {
+                    let c = &self.kl.f1_coef[b];
+                    let o = if open { 3 } else { 0 };
+                    bank[0].a = c[o];
+                    bank[0].b = c[o + 1];
+                    bank[0].c = c[o + 2];
+                    self.kl.f1_open[b] = open;
+                }
+            }
             if p.topology == Topology::Parallel {
                 let mut s = 0.0;
                 for (k, r) in bank.iter_mut().enumerate() {
@@ -2910,6 +2966,100 @@ mod tests {
                 }
             }
             assert_eq!(h, hash, "{name} changed");
+        }
+    }
+
+    /// With `tract_damping` 0 the Klatt voices are what they were before it (624d515), bit for bit:
+    /// the damping is only ever added.
+    #[test]
+    fn undamped_klatt_voices_render_as_they_did_before_the_damping() {
+        for (name, hash) in [("klatt", 0x23fb7037ddcedabbu64), ("klatt-robot", 0x0e9a6b8ec2314ad2)] {
+            let p = VoiceParams {
+                tract_damping: 0.0,
+                ..preset(name).unwrap().params
+            };
+            let mut h: u64 = 0xcbf29ce484222325;
+            let mut v = FormantVoice::new(11);
+            let syls = ["sa", "sha", "ka", "da+ih.t", "aa.s", "moo", ".t", "zh", "ree.f"];
+            for (i, syl) in syls.iter().enumerate() {
+                v.start(&p, 220.0 * (1.0 + i as f64 * 0.1), Syllable::parse(syl), 48000.0);
+                for n in 0..9000 {
+                    if n == 6000 {
+                        v.begin_coda(&p, 48000.0);
+                    }
+                    let s = v.sample(&p, 1.0, 48000.0);
+                    h = (h ^ s.to_bits()).wrapping_mul(0x100000001b3);
+                }
+            }
+            assert_eq!(h, hash, "{name} without damping changed");
+        }
+    }
+
+    /// The harmonic at `f` (Hann-windowed projection), dB.
+    fn harmonic_db(x: &[f64], f: f64) -> f64 {
+        let n = x.len() as f64;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in x.iter().enumerate() {
+            let w = 0.5 * (1.0 - libm::cos(2.0 * PI * i as f64 / n));
+            let a = 2.0 * PI * f * i as f64 / SR;
+            re += w * v * libm::cos(a);
+            im += w * v * libm::sin(a);
+        }
+        10.0 * libm::log10(re * re + im * im + 1e-24)
+    }
+
+    #[test]
+    fn tract_damping_takes_the_ring_out_and_leaves_the_level() {
+        for name in ["klatt", "klatt-robot"] {
+            let still = |d: f64| VoiceParams {
+                tract_damping: d,
+                vibrato_depth: 0.0,
+                pitch_spring: 0.0,
+                scoop: 0.0,
+                drift: 0.0,
+                vibrato_wander: 0.0,
+                ..preset(name).unwrap().params
+            };
+            let held = |d: f64, syl: &str, hz: f64| {
+                let p = still(d);
+                let mut v = FormantVoice::new(7);
+                v.start(&p, hz, Syllable::parse(syl), SR);
+                let x: Vec<f64> = (0..(0.5 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect();
+                x[(0.3 * SR) as usize..].to_vec()
+            };
+            // a harmonic right on F3, F4 or F5 of "a" (2440, 3300, 3750 Hz) stands less far over the
+            // harmonics two either side of it
+            let prom = |d: f64| {
+                [(2440.0, 8.0), (3300.0, 10.0), (3750.0, 12.0)]
+                    .iter()
+                    .map(|&(f, h): &(f64, f64)| {
+                        let f0 = f / h;
+                        let x = held(d, "a", f0);
+                        harmonic_db(&x, f) - 0.5 * (harmonic_db(&x, (h - 2.0) * f0) + harmonic_db(&x, (h + 2.0) * f0))
+                    })
+                    .sum::<f64>()
+                    / 3.0
+            };
+            let (p0, pm) = (prom(0.0), prom(klatt::DAMPING_MEDIUM));
+            assert!(pm < p0 - 1.0, "{name}: F3-F5 prominence {p0:.1} -> {pm:.1}");
+            assert!(prom(klatt::DAMPING_HEAVY) < pm, "{name}: heavy is not drier than medium");
+            // the vowel keeps its level, mid and high (F1 tracking's lift is kept)
+            for (syl, hz) in [("a", 329.63), ("ee", 880.0)] {
+                let (a, b) = (rms_db(&held(0.0, syl, hz)), rms_db(&held(klatt::DAMPING_MEDIUM, syl, hz)));
+                assert!((a - b).abs() < 1.5, "{name} {syl}@{hz}: {a:.1} -> {b:.1} dB");
+            }
+            // and the tract dies quickly once a coda stops the voice: 20-25 ms into "a.t"
+            let tail = |d: f64| {
+                let p = still(d);
+                let mut v = FormantVoice::new(7);
+                v.start(&p, 329.63, Syllable::parse("a.t"), SR);
+                let x: Vec<f64> = (0..(0.25 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect();
+                v.begin_coda(&p, SR);
+                let y: Vec<f64> = (0..(0.025 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect();
+                rms_db(&y[(0.02 * SR) as usize..]) - rms_db(&x[(0.15 * SR) as usize..])
+            };
+            let (t0, tm) = (tail(0.0), tail(klatt::DAMPING_MEDIUM));
+            assert!(tm < t0 - 20.0, "{name}: coda tail {t0:.1} -> {tm:.1} dB");
         }
     }
 

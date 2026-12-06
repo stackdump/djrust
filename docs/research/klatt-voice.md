@@ -15,6 +15,9 @@ notes, and a consonant pre-utterance that brings the vowel nearer the step. Two 
 - **`klatt-robot`**: stylized, since Matt prefers robotic. Rd 0.45 (pressed and buzzy), formants 40 % sharper,
   no vibrato or scoop, notes snapped on, pre-utterance 0.85 (chopped and tight).
 
+Both presets now take `tract_damping` 0.7 ("medium"): Matt heard too much ring, and
+[klatt-ring.md](klatt-ring.md) has the cause and the fix. The measurements below are from before it.
+
 `sing "…" on melody voice=klatt` works as it stands. BeatScript reads its voices from djrust's `PRESETS`, so it
 needs only the djrust bump. **Every existing preset renders bit for bit as before**: a test hashes their raw
 output against hashes taken before this branch
