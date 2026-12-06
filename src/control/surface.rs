@@ -98,6 +98,7 @@ action_kinds! {
     RoleMute => "roleMute",
     StemMute => "stemMute",
     StemSelect => "stemSelect",
+    StemSolo => "stemSolo",
     Macro => "macro",
     Panic => "panic",
     Stinger => "stinger",

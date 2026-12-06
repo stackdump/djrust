@@ -511,6 +511,7 @@ pub fn info(k: DJActionKind) -> TargetInfo {
             K::RoleMute => ("Mute a part", "Song", Trigger, &[DECK, ROLE]),
             K::StemMute => ("Mute a stem group", "Song", Trigger, &[DECK, ROLE]),
             K::StemSelect => ("Select a stem (stems deck)", "Song", Trigger, &[DECK, STEM_PICK, STEM_MODE]),
+            K::StemSolo => ("Solo a stem (stems deck)", "Song", Trigger, &[DECK, STEM_PICK]),
             K::Macro => ("Macro", "Macros", Trigger, &[DECK, MACRO]),
             K::MasterFx => ("Master FX", "FX", Cont, &[DECK, MACRO]),
             K::ReverbWet => ("Reverb wet", "FX", Cont, &[DECK]),
@@ -652,6 +653,7 @@ mod tests {
             (K::PostToggle, "postToggle"),
             (K::PostPreset, "postPreset"),
             (K::StemSelect, "stemSelect"),
+            (K::StemSolo, "stemSolo"),
         ] {
             assert_eq!(k.raw(), raw);
             assert_eq!(DJActionKind::from_raw(raw), Some(k));
@@ -673,6 +675,7 @@ mod tests {
         assert!(fits(ControlShape::Button, &info(K::PostToggle)));
         assert!(fits(ControlShape::Button, &info(K::PostPreset)));
         assert!(fits(ControlShape::Button, &info(K::StemSelect)));
+        assert!(fits(ControlShape::Button, &info(K::StemSolo)));
         assert!(families().contains(&"Post"));
         assert!(fits(ControlShape::Absolute, &info(K::HeosVolume)));
         assert!(fits(ControlShape::Button, &info(K::HeosMute)));

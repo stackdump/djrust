@@ -52,6 +52,7 @@ impl Binding {
             K::SoundNext => format!("next sound palette{on}"),
             K::RoleMute => format!("mute {role}{on}"),
             K::StemMute => format!("STEMS {role} (mute group){on}"),
+            K::StemSolo => format!("STEM {} solo{on}", self.args.get("stem").map_or("?", String::as_str)),
             K::StemSelect => format!(
                 "STEM {}{}{on}",
                 self.args.get("stem").map_or("?", String::as_str),
