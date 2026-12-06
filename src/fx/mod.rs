@@ -47,6 +47,7 @@ pub mod true_peak;
 pub mod unit;
 pub mod eurosynth;
 pub mod formant;
+pub mod klatt;
 pub mod granular;
 pub mod vocoder;
 

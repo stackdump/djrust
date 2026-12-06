@@ -28,6 +28,7 @@
 //!
 //! Nothing here is derived from espeak-ng or any other GPL code.
 
+use super::klatt;
 use alloc::string::String;
 use core::f64::consts::PI;
 
@@ -712,15 +713,19 @@ pub enum Source {
     Pulse,
     /// The derivative of a Rosenberg glottal pulse: the most voice-like.
     Glottal,
+    /// The LF model's glottal flow derivative, shaped by [`VoiceParams::rd`] (`fx::klatt`): the
+    /// Klatt voice's source. With it the voice takes the Klatt path whatever the topology.
+    Lf,
 }
 
 impl Source {
-    pub const ALL: [Source; 3] = [Source::Saw, Source::Pulse, Source::Glottal];
+    pub const ALL: [Source; 4] = [Source::Saw, Source::Pulse, Source::Glottal, Source::Lf];
     pub fn name(self) -> &'static str {
         match self {
             Source::Saw => "saw",
             Source::Pulse => "pulse",
             Source::Glottal => "glottal",
+            Source::Lf => "lf",
         }
     }
     pub fn parse(s: &str) -> Option<Source> {
@@ -728,6 +733,7 @@ impl Source {
             "saw" | "sawtooth" | "buzz" => Source::Saw,
             "pulse" | "square" | "pwm" => Source::Pulse,
             "glottal" | "glottis" | "voice" | "rosenberg" => Source::Glottal,
+            "lf" | "fant" | "liljencrants-fant" => Source::Lf,
             _ => return None,
         })
     }
@@ -741,6 +747,9 @@ pub enum Topology {
     Cascade,
     /// Side by side, each with its own level and alternating sign (brighter, more "talk box").
     Parallel,
+    /// Klatt's cascade/parallel: the vowel through the cascade, frication and bursts through a
+    /// parallel branch of F2-F6 and a bypass (`fx::klatt`). The Klatt voice's tract.
+    Klatt,
 }
 
 impl Topology {
@@ -748,12 +757,14 @@ impl Topology {
         match self {
             Topology::Cascade => "cascade",
             Topology::Parallel => "parallel",
+            Topology::Klatt => "klatt",
         }
     }
     pub fn parse(s: &str) -> Option<Topology> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
             "cascade" | "serial" => Topology::Cascade,
             "parallel" => Topology::Parallel,
+            "klatt" | "cascade-parallel" => Topology::Klatt,
             _ => return None,
         })
     }
@@ -795,6 +806,29 @@ pub struct VoiceParams {
     /// onset table has it. Not lifted by `level`. A choir's glottal voices are quieter than a saw,
     /// so its presets turn it down to keep an s about 12 dB under the vowel.
     pub consonants: f64,
+    // The Klatt voice's settings (`Source::Lf` / `Topology::Klatt`; every other voice ignores them).
+    /// The LF source's shape, Rd: 0.3 pressed and buzzy, 1 modal, 2.7 breathy.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub rd: f64,
+    /// F1 is kept this many Hz above F0 on high notes (0: off).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub f1_track: f64,
+    /// The pitch's transition from the last held note (and from a scoop): the spring's natural
+    /// frequency, Hz (0: none, on the note at once), and its damping (under 1 overshoots).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub pitch_spring: f64,
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub pitch_damping: f64,
+    /// A note not tied to the last starts this many cents under its pitch and rises onto it.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub scoop: f64,
+    /// How much the vibrato's rate and depth wander, 0..0.3 (0: a machine's).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub vibrato_wander: f64,
+    /// Consonant pre-utterance, 0..1: how much of an onset's lead-in is taken out so the
+    /// vowel lands nearer the step (1: voicing about 15 ms after the strike).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub preutter: f64,
 }
 
 impl Default for VoiceParams {
@@ -817,6 +851,13 @@ impl Default for VoiceParams {
             breath: 0.0,
             level: 1.0,
             consonants: 1.0,
+            rd: 0.0,
+            f1_track: 0.0,
+            pitch_spring: 0.0,
+            pitch_damping: 0.0,
+            scoop: 0.0,
+            vibrato_wander: 0.0,
+            preutter: 0.0,
         }
     }
 }
@@ -860,12 +901,19 @@ const fn p(
         breath,
         level: 1.0,
         consonants: 1.0,
+        rd: 0.0,
+        f1_track: 0.0,
+        pitch_spring: 0.0,
+        pitch_damping: 0.0,
+        scoop: 0.0,
+        vibrato_wander: 0.0,
+        preutter: 0.0,
     }
 }
 
 /// The factory voices. The instrument names the wave engine knows them by are `voice-<name>`
 /// ([`instrument_preset`]).
-pub const PRESETS: [VoicePreset; 8] = [
+pub const PRESETS: [VoicePreset; 10] = [
     VoicePreset {
         name: "robot",
         summary: "one buzzing saw voice, hard vowel changes, no vibrato: the vocoder robot",
@@ -1018,6 +1066,54 @@ pub const PRESETS: [VoicePreset; 8] = [
             )
         },
     },
+    VoicePreset {
+        name: "klatt",
+        summary: "one LF-glottis voice through a Klatt cascade/parallel tract: sung, scooping and springing into each note, a late vibrato",
+        // frication through the parallel branch, F1 kept over high notes, the vowel nearer the step
+        params: VoiceParams {
+            rd: 1.1,
+            f1_track: 40.0,
+            pitch_spring: 6.5,
+            pitch_damping: 0.55,
+            scoop: 70.0,
+            vibrato_wander: 0.12,
+            preutter: 0.5,
+            ..p(
+                Source::Lf,
+                Topology::Klatt,
+                5.0,
+                55.0,
+                0.0,
+                (5.4, 32.0, 320.0),
+                1,
+                0.0,
+                3.0,
+                0.04,
+            )
+        },
+    },
+    VoicePreset {
+        name: "klatt-robot",
+        summary: "the Klatt voice pressed and quantized: a buzzy LF source, sharp formants, notes snapped on, no vibrato",
+        params: VoiceParams {
+            rd: 0.45,
+            f1_track: 40.0,
+            preutter: 0.85,
+            bandwidth: 0.6,
+            ..p(
+                Source::Lf,
+                Topology::Klatt,
+                0.0,
+                14.0,
+                0.0,
+                (0.0, 0.0, 0.0),
+                1,
+                0.0,
+                0.0,
+                0.0,
+            )
+        },
+    },
 ];
 
 /// A preset by name (`robot`, `choir-aah`, …; `voice-` prefix allowed).
@@ -1043,6 +1139,8 @@ pub fn instrument_names() -> [&'static str; PRESETS.len()] {
         "voice-soprano",
         "voice-bass-choir",
         "voice-talkbox",
+        "voice-klatt",
+        "voice-klatt-robot",
     ]
 }
 
@@ -1193,6 +1291,9 @@ pub fn source_sample(src: Source, p: f64, dt: f64, pw: f64) -> f64 {
             }
             (naive + 0.5 * h * poly_blep(x, dt)) * 0.1
         }
+        // the Klatt voice runs its own LF source (`FormantVoice::sample` takes its path); a
+        // caller sampling the bare source gets the nearest of these, the glottal pulse
+        Source::Lf => source_sample(Source::Glottal, p, dt, pw),
     }
 }
 
@@ -1253,7 +1354,55 @@ pub struct FormantVoice {
     /// 1 / the cascade's gain at F1 (for an even level across vowels).
     norm: f64,
     sounding: bool,
+    /// The Klatt path's state (`Source::Lf` / `Topology::Klatt`); untouched by every other voice.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    kl: KlattState,
 }
+
+/// What the Klatt path keeps besides the voice's own (`fx::klatt`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+struct KlattState {
+    shape: klatt::LfShape,
+    /// The Rd and return-phase floor the shape was solved for (re-solved when either moves).
+    shape_key: (f64, f64),
+    noise: klatt::KlattNoise,
+    pitch: klatt::PitchSpring,
+    /// The parallel branch: F2..F6.
+    par: [Resonator; 5],
+    /// Samples the parallel branch keeps ringing after its noise stops.
+    par_live: u32,
+    /// The bypass's two-pole low-pass state.
+    bypass: f64,
+    bypass2: f64,
+    /// The onset's and the coda's frication and burst, as [A2..A6, AB, F6, B6] (all 0: none).
+    on_fric: [f64; 8],
+    on_burst: [f64; 8],
+    co_fric: [f64; 8],
+    co_burst: [f64; 8],
+    /// How much faster the onset runs (pre-utterance: 1, as the table has it).
+    pace: f64,
+    /// The vibrato's wander (a rate and depth multiplier's offset) and where it heads.
+    wander: f64,
+    wander_to: f64,
+    /// The rate the lane drives the voice at (its pitch bend), last sample.
+    rate: f64,
+}
+
+fn fric_row(f: Option<klatt::Frication>) -> [f64; 8] {
+    match f {
+        Some(f) => [f.a[0], f.a[1], f.a[2], f.a[3], f.a[4], f.ab, f.f6, f.b6],
+        None => [0.0; 8],
+    }
+}
+
+/// The Klatt path's level against the other voices (the cascade's norm is the same; the LF
+/// source is scaled to a saw's RMS, but its spectrum falls faster).
+const KLATT_LEVEL: f64 = 0.9;
+/// The parallel branch's noise against the vowel (the onset table's `fricative` and `burst`
+/// stay the levels; this matches the branch's resonators to the band-passed noise they replace).
+const KLATT_FRIC: f64 = 0.85;
+const KLATT_BURST: f64 = 2.0;
 
 impl FormantVoice {
     pub fn new(seed: u32) -> FormantVoice {
@@ -1286,6 +1435,12 @@ impl FormantVoice {
             murmur_lp: 0.0,
             norm: 1.0,
             sounding: false,
+            kl: KlattState {
+                noise: klatt::KlattNoise::new(s.rotate_left(7) ^ 0x6A09_E667),
+                pace: 1.0,
+                rate: 1.0,
+                ..KlattState::default()
+            },
         };
         // copies start apart, so a chord's voices don't phase in lockstep
         for k in 0..MAX_UNISON {
@@ -1332,6 +1487,21 @@ impl FormantVoice {
         vowel: Option<f64>,
         sr: f64,
     ) {
+        self.start_from(p, hz, syllable, vowel, None, sr)
+    }
+
+    /// [`start_at`](Self::start_at), tied to a note still held at `from_hz` (None: not tied).
+    /// The Klatt voice springs from that pitch to this one (`pitch_spring`), or scoops up from
+    /// under its own; every other voice ignores it.
+    pub fn start_from(
+        &mut self,
+        p: &VoiceParams,
+        hz: f64,
+        syllable: Option<Syllable>,
+        vowel: Option<f64>,
+        from_hz: Option<f64>,
+        sr: f64,
+    ) {
         self.hz = hz;
         self.t = 0;
         self.ctl = 0;
@@ -1346,11 +1516,18 @@ impl FormantVoice {
         self.coda_t = None;
         self.glide_to = syllable.and_then(|s| s.glide).map(|g| g as f64);
         let os = self.onset.shape();
-        let glide_ms = if self.onset != Onset::None && os.glide_ms > 0.0 {
+        let klatt = is_klatt(p);
+        let mut glide_ms = if self.onset != Onset::None && os.glide_ms > 0.0 {
             os.glide_ms
         } else {
             p.morph_ms
         };
+        if klatt {
+            self.start_klatt(p, &os, from_hz);
+            if self.onset != Onset::None {
+                glide_ms /= self.kl.pace;
+            }
+        }
         self.glide_k = glide_coef(glide_ms, sr);
         let shift = cents(p.formant_shift * 100.0);
         if let Some(l) = os.locus {
@@ -1418,47 +1595,57 @@ impl FormantVoice {
         self.norm = (self.bw[0] / f1).clamp(0.02, 1.0) * 2.0;
     }
 
+    /// The control-rate step: a diphthong's second vowel, the formants' glide, the copies'
+    /// wander. True when the formants moved (the resonators want retuning).
+    fn control(&mut self, p: &VoiceParams, t_ms: f64, sr: f64) -> bool {
+        // a diphthong: once the note has settled, head for its second vowel
+        if let Some(g) = self.glide_to {
+            if t_ms >= GLIDE_AT_MS && self.coda_t.is_none() {
+                self.glide_to = None;
+                self.set_target(p, g);
+                if g == ROUND_TO {
+                    self.tgt[0] += libm::log2(ROUND_F1);
+                    self.tgt[1] += libm::log2(ROUND_F2);
+                    self.tgt[2] += libm::log2(ROUND_F3);
+                }
+                self.glide_k = glide_coef(GLIDE_MS, sr);
+            }
+        }
+        // control rate: glide the formants, wander the copies
+        let k = self.glide_k;
+        let mut moving = false;
+        for i in 0..N_FORMANTS {
+            let d = self.tgt[i] - self.cur[i];
+            if libm::fabs(d) > 1e-5 {
+                self.cur[i] += d * k;
+                moving = true;
+            } else {
+                self.cur[i] = self.tgt[i];
+            }
+        }
+        let retune = moving || self.t == 0;
+        if p.drift > 0.0 {
+            let n = p.unison.clamp(1, MAX_UNISON);
+            for j in 0..n {
+                if (self.t / CONTROL_PERIOD) % 64 == j as u32 * 8 {
+                    self.drift_target[j] = xorshift(&mut self.rng) * p.drift;
+                }
+                self.drift[j] += (self.drift_target[j] - self.drift[j]) * 0.02;
+            }
+        }
+        retune
+    }
+
     /// One sample, `rate` × the note's pitch (the lane's pitch bend / FM; 1 = as struck).
     pub fn sample(&mut self, p: &VoiceParams, rate: f64, sr: f64) -> f64 {
+        if is_klatt(p) {
+            return self.sample_klatt(p, rate, sr);
+        }
         let ms = 1000.0 / sr;
         let t_ms = self.t as f64 * ms;
         if self.ctl == 0 {
-            // a diphthong: once the note has settled, head for its second vowel
-            if let Some(g) = self.glide_to {
-                if t_ms >= GLIDE_AT_MS && self.coda_t.is_none() {
-                    self.glide_to = None;
-                    self.set_target(p, g);
-                    if g == ROUND_TO {
-                        self.tgt[0] += libm::log2(ROUND_F1);
-                        self.tgt[1] += libm::log2(ROUND_F2);
-                        self.tgt[2] += libm::log2(ROUND_F3);
-                    }
-                    self.glide_k = glide_coef(GLIDE_MS, sr);
-                }
-            }
-            // control rate: glide the formants, wander the copies
-            let k = self.glide_k;
-            let mut moving = false;
-            for i in 0..N_FORMANTS {
-                let d = self.tgt[i] - self.cur[i];
-                if libm::fabs(d) > 1e-5 {
-                    self.cur[i] += d * k;
-                    moving = true;
-                } else {
-                    self.cur[i] = self.tgt[i];
-                }
-            }
-            if moving || self.t == 0 {
+            if self.control(p, t_ms, sr) {
                 self.retune(p, sr);
-            }
-            if p.drift > 0.0 {
-                let n = p.unison.clamp(1, MAX_UNISON);
-                for j in 0..n {
-                    if (self.t / CONTROL_PERIOD) % 64 == j as u32 * 8 {
-                        self.drift_target[j] = xorshift(&mut self.rng) * p.drift;
-                    }
-                    self.drift[j] += (self.drift_target[j] - self.drift[j]) * 0.02;
-                }
             }
             self.ctl = CONTROL_PERIOD;
         }
@@ -1559,7 +1746,8 @@ impl FormantVoice {
         for (b, x) in [x0, x1].into_iter().enumerate().take(banks) {
             let bank = &mut self.banks[b];
             match p.topology {
-                Topology::Cascade => {
+                // (the Klatt tract never comes here: `sample` takes the Klatt path for it)
+                Topology::Cascade | Topology::Klatt => {
                     let mut s = x;
                     for r in bank.iter_mut() {
                         s = r.tick(s);
@@ -1654,8 +1842,336 @@ impl FormantVoice {
         if cs.fricative > 0.0 {
             self.set_fric(cs.fric_hz, sr);
         }
+        if is_klatt(p) {
+            self.kl.co_fric = if cs.fricative > 0.0 {
+                fric_row(klatt::Frication::fricative(self.coda))
+            } else {
+                [0.0; 8]
+            };
+            self.kl.co_burst = if cs.burst > 0.0 {
+                fric_row(klatt::Frication::burst(self.coda))
+            } else {
+                [0.0; 8]
+            };
+        }
         self.coda.duration_ms()
     }
+
+    // MARK: the Klatt path
+
+    /// The Klatt path's part of a note's start: its consonant's parallel-branch rows, the
+    /// pre-utterance's pace, and where the pitch starts.
+    fn start_klatt(&mut self, p: &VoiceParams, os: &OnsetShape, from_hz: Option<f64>) {
+        let kl = &mut self.kl;
+        kl.on_fric = if os.fricative > 0.0 {
+            fric_row(klatt::Frication::fricative(self.onset))
+        } else {
+            [0.0; 8]
+        };
+        kl.on_burst = if os.burst > 0.0 {
+            fric_row(klatt::Frication::burst(self.onset))
+        } else {
+            [0.0; 8]
+        };
+        kl.co_fric = [0.0; 8];
+        kl.co_burst = [0.0; 8];
+        // pre-utterance: the onset's lead-in runs faster, so voicing starts nearer the strike
+        // (the voice cannot start before its note is struck: it shortens what comes first)
+        let gap = os.gap_ms;
+        let pre = p.preutter.clamp(0.0, 1.0) * (gap - 15.0).max(0.0);
+        kl.pace = if gap > 0.0 && pre > 0.0 { gap / (gap - pre) } else { 1.0 };
+        // the pitch: from the note still held, or a scoop up from under this one's
+        let c0 = match from_hz {
+            Some(f) if f > 0.0 && self.hz > 0.0 => {
+                (1200.0 * libm::log2(f / self.hz)).clamp(-1200.0, 1200.0)
+            }
+            _ => -p.scoop.max(0.0),
+        };
+        kl.pitch.start(if p.pitch_spring > 0.0 { c0 } else { 0.0 });
+        if !self.sounding {
+            for r in kl.par.iter_mut() {
+                r.reset();
+            }
+            kl.bypass = 0.0;
+            kl.bypass2 = 0.0;
+            kl.par_live = 0;
+        }
+    }
+
+    /// The Klatt path's resonators: the cascade (F1 tracked over a high note), the parallel
+    /// branch (F2-F5 where the tract is, F6 the consonant's) and the LF shape for this pitch.
+    fn retune_klatt(&mut self, p: &VoiceParams, sr: f64) {
+        let f0 = self.hz * self.kl.rate * cents(self.kl.pitch.c);
+        let rd = if p.rd > 0.0 { p.rd.clamp(0.3, 2.7) } else { 1.0 };
+        // a return phase under two samples is a step that aliases: floor it (in steps, so the
+        // shape is re-solved only now and then, never sample by sample)
+        let ta_min = libm::ceil(2.0 * f0 / sr / 0.002) * 0.002;
+        let ra = (-1.0 + 4.8 * rd) / 100.0;
+        let key = (rd, if ta_min > ra { ta_min } else { 0.0 });
+        if key != self.kl.shape_key {
+            self.kl.shape = klatt::LfShape::new(key.0, key.1);
+            self.kl.shape_key = key;
+        }
+        let split = if p.unison > 1 { p.formant_spread } else { 0.0 };
+        let (f1, f2, b1) = klatt::track_f1(
+            libm::exp2(self.cur[0]),
+            libm::exp2(self.cur[1]),
+            self.bw[0],
+            f0,
+            p.f1_track,
+        );
+        let banks = if p.unison > 1 { 2 } else { 1 };
+        for (b, bank) in self.banks.iter_mut().enumerate().take(banks) {
+            let m = if b == 0 { 1.0 - split } else { 1.0 + split };
+            for (k, r) in bank.iter_mut().enumerate() {
+                let (f, bw) = match k {
+                    0 => (f1, b1),
+                    1 => (f2, self.bw[1]),
+                    _ => (libm::exp2(self.cur[k]), self.bw[k]),
+                };
+                r.tune(f * m, bw, sr);
+            }
+        }
+        // a harmonic now sits on the raised F1: the vowel would jump up to ~25 dB on a high note.
+        // Give most of it back, keeping the lift that makes a high note carry
+        let f1_own = libm::exp2(self.cur[0]);
+        let lift = if f1 > f1_own { libm::pow(f1_own / f1, 0.8) } else { 1.0 };
+        self.norm = (b1 / f1).clamp(0.02, 1.0) * 2.0 * lift;
+        // the parallel branch, only for a note with a consonant's noise
+        let kl = &mut self.kl;
+        let row = if self.coda_t.is_some() {
+            if kl.co_fric[6] > 0.0 { kl.co_fric } else { kl.co_burst }
+        } else if kl.on_fric[6] > 0.0 {
+            kl.on_fric
+        } else {
+            kl.on_burst
+        };
+        if row[6] > 0.0 {
+            for k in 0..4 {
+                let f = libm::exp2(self.cur[k + 1]);
+                kl.par[k].tune(f, (self.bw[k + 1] * 2.0).max(200.0), sr);
+            }
+            kl.par[4].tune(row[6], row[7], sr);
+        }
+    }
+
+    /// One sample of the Klatt voice: an LF source through the cascade, the consonants' noise
+    /// through the parallel branch. The note's timing (onset, voicing, coda) is the onset
+    /// table's, as for every voice, with the onset run at the pre-utterance's pace.
+    fn sample_klatt(&mut self, p: &VoiceParams, rate: f64, sr: f64) -> f64 {
+        let ms = 1000.0 / sr;
+        let t_ms = self.t as f64 * ms;
+        self.kl.rate = rate;
+        if self.ctl == 0 {
+            self.control(p, t_ms, sr);
+            let dt = CONTROL_PERIOD as f64 / sr;
+            self.kl.pitch.step(p.pitch_spring, p.pitch_damping, dt);
+            if p.vibrato_wander > 0.0 {
+                if (self.t / CONTROL_PERIOD) % 96 == 0 {
+                    self.kl.wander_to = xorshift(&mut self.rng) * p.vibrato_wander.min(0.3);
+                }
+                self.kl.wander += (self.kl.wander_to - self.kl.wander) * 0.02;
+            }
+            self.retune_klatt(p, sr);
+            self.ctl = CONTROL_PERIOD;
+        }
+        self.ctl -= 1;
+
+        // the onset, at its pace: voicing, murmur, aspiration
+        let os = self.onset.shape();
+        let to = t_ms * self.kl.pace;
+        let ramp = 5.0;
+        self.voicing = if !self.nucleus {
+            if self.onset.sonorant() { 1.0 } else { os.voice_bar }
+        } else if to < os.gap_ms {
+            os.voice_bar
+        } else {
+            os.voice_bar.max(((to - os.gap_ms) / ramp).min(1.0))
+        };
+        let mut murmur = if os.murmur_ms > 0.0 && to < os.murmur_ms + 20.0 {
+            (1.0 - ((to - os.murmur_ms) / 20.0).clamp(0.0, 1.0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if !self.nucleus && matches!(self.onset, Onset::M | Onset::N | Onset::Ng) {
+            murmur = 1.0;
+        }
+        let mut aspiration = p.breath * 0.15;
+        if os.aspirate > 0.0 && to < os.gap_ms + ramp {
+            aspiration += os.aspirate * (1.0 - self.voicing);
+        }
+        // the coda, as every voice closes it
+        let cs = self.coda.shape();
+        let mut c_ms = -1.0;
+        if let Some(ct) = self.coda_t {
+            c_ms = ct as f64 * ms;
+            let hold = if self.coda.sonorant() {
+                1.0
+            } else if self.coda.voiced() {
+                0.45
+            } else {
+                0.0
+            };
+            let f = (c_ms / 15.0).min(1.0);
+            self.voicing *= 1.0 + (hold - 1.0) * f;
+            let dark = if matches!(self.coda, Onset::M | Onset::N | Onset::Ng) {
+                (c_ms / 20.0).min(1.0)
+            } else if self.coda.voiced() && !self.coda.sonorant() {
+                (c_ms / 20.0).min(1.0) * 0.6
+            } else {
+                0.0
+            };
+            murmur = murmur.max(dark);
+            if cs.aspirate > 0.0 && c_ms > cs.gap_ms * 0.7 && c_ms < cs.gap_ms * 0.7 + 35.0 {
+                aspiration += cs.aspirate * 0.6 * (1.0 - (c_ms - cs.gap_ms * 0.7) / 35.0);
+            }
+        }
+
+        // the LF source: the copies, each with its vibrato (late, fading in, wandering), the
+        // spring's transition and the drift
+        let n = p.unison.clamp(1, MAX_UNISON);
+        let vib_on = if p.vibrato_delay > 0.0 {
+            smooth((t_ms - 0.4 * p.vibrato_delay) / (0.6 * p.vibrato_delay))
+        } else {
+            1.0
+        };
+        let wander = self.kl.wander;
+        let shape = self.kl.shape;
+        let mut src = [0.0f64; 2];
+        for j in 0..n {
+            let det = if n > 1 {
+                p.spread * (2.0 * j as f64 / (n - 1) as f64 - 1.0)
+            } else {
+                0.0
+            };
+            let mut c = det + self.drift[j] + self.kl.pitch.c;
+            if p.vibrato_depth > 0.0 && p.vibrato_rate > 0.0 {
+                let r = p.vibrato_rate
+                    * (1.0 + 0.5 * wander)
+                    * (1.0 + 0.06 * (j as f64 - (n - 1) as f64 * 0.5) / n as f64);
+                let mut vp = self.vib_phase[j] + r / sr;
+                vp -= libm::floor(vp);
+                self.vib_phase[j] = vp;
+                c += p.vibrato_depth * (1.0 + wander) * vib_on * libm::sin(2.0 * PI * vp);
+            }
+            let dt = (self.hz * rate * cents(c) / sr).clamp(0.0, 0.45);
+            let mut ph = self.phase[j] + dt;
+            ph -= libm::floor(ph);
+            self.phase[j] = ph;
+            src[j & 1] += shape.at(ph) * shape.gain;
+        }
+        let uni = 1.0 / libm::sqrt(n as f64);
+        let (_, noise) = self.kl.noise.next(sr);
+        let asp = noise * aspiration * 0.5;
+        let voiced = self.voicing * (1.0 - 0.65 * murmur);
+        let x0 = src[0] * uni * voiced + asp;
+        let x1 = src[1] * uni * voiced + asp;
+
+        // the cascade (or, chosen, the parallel vowel)
+        let mut y = 0.0;
+        let banks = if n > 1 { 2 } else { 1 };
+        for (b, x) in [x0, x1].into_iter().enumerate().take(banks) {
+            let bank = &mut self.banks[b];
+            if p.topology == Topology::Parallel {
+                let mut s = 0.0;
+                for (k, r) in bank.iter_mut().enumerate() {
+                    let sign = if k & 1 == 0 { 1.0 } else { -1.0 };
+                    s += sign * self.amp[k] * r.norm * r.tick(x);
+                }
+                y += s * 0.5;
+            } else {
+                let mut s = x;
+                for r in bank.iter_mut() {
+                    s = r.tick(s);
+                }
+                y += s * self.norm;
+            }
+        }
+        if murmur > 0.0 {
+            self.murmur_lp += (y - self.murmur_lp) * (1.0 - libm::exp(-2.0 * PI * 400.0 / sr));
+            y = y * (1.0 - murmur) + self.murmur_lp * murmur;
+        }
+
+        // the consonants' noise, through the parallel branch: each row's envelope (a swell
+        // that hands over to the vowel; a 12 ms burst) times its F2-F6 and bypass amplitudes
+        let mut fe_on = 0.0;
+        let mut be_on = 0.0;
+        if os.fricative > 0.0 && to < os.gap_ms + FRIC_FALL_MS - FRIC_OVERLAP_MS {
+            fe_on = smooth(to / FRIC_RISE_MS)
+                * (1.0 - smooth((to - os.gap_ms + FRIC_OVERLAP_MS) / FRIC_FALL_MS))
+                * os.fricative;
+        }
+        if os.burst > 0.0 {
+            let at = if os.aspirate > 0.0 || os.burst_first {
+                0.0
+            } else {
+                os.gap_ms
+            };
+            if to >= at && to < at + 12.0 {
+                be_on = (1.0 - (to - at) / 12.0) * os.burst;
+            }
+        }
+        let mut fe_co = 0.0;
+        let mut be_co = 0.0;
+        if c_ms >= 0.0 {
+            let release = if cs.aspirate > 0.0 { cs.gap_ms * 0.7 } else { 25.0 };
+            if cs.burst > 0.0 {
+                let at = if cs.burst_first { 0.0 } else { release };
+                if c_ms >= at && c_ms < at + 12.0 {
+                    be_co = (1.0 - (c_ms - at) / 12.0) * cs.burst;
+                }
+            }
+            if cs.fricative > 0.0 {
+                fe_co = smooth((c_ms - 8.0) / FRIC_RISE_MS)
+                    * (1.0 - smooth((c_ms - self.coda.duration_ms() + FRIC_FALL_MS) / FRIC_FALL_MS))
+                    * cs.fricative;
+            }
+        }
+        let mut hiss = 0.0;
+        let kl = &mut self.kl;
+        if fe_on + be_on + fe_co + be_co > 0.0 {
+            kl.par_live = (0.02 * sr) as u32;
+        }
+        if kl.par_live > 0 {
+            kl.par_live -= 1;
+            // voiced: the noise's second half period halved (Klatt's pitch-synchronous modulation)
+            let x = if self.voicing > 0.05 && self.phase[0] >= 0.5 {
+                noise * 0.5
+            } else {
+                noise
+            };
+            let (fo, bo, fc, bc) = (
+                fe_on * KLATT_FRIC,
+                be_on * KLATT_BURST,
+                fe_co * KLATT_FRIC,
+                be_co * KLATT_BURST,
+            );
+            for k in 0..5 {
+                let a = fo * kl.on_fric[k] + bo * kl.on_burst[k] + fc * kl.co_fric[k] + bc * kl.co_burst[k];
+                let r = &mut kl.par[k];
+                let v = r.tick(x) * r.norm;
+                let sign = if k & 1 == 0 { 1.0 } else { -1.0 };
+                hiss += sign * a * v;
+            }
+            // the bypass: flat noise, its top rolled off from 6 kHz, 12 dB/oct (flat to Nyquist is a cymbal)
+            let ab = fo * kl.on_fric[5] + bo * kl.on_burst[5] + fc * kl.co_fric[5] + bc * kl.co_burst[5];
+            let kb = 1.0 - libm::exp(-2.0 * PI * 6000.0 / sr);
+            kl.bypass += (x - kl.bypass) * kb;
+            kl.bypass2 += (kl.bypass - kl.bypass2) * kb;
+            hiss += ab * kl.bypass2 * 0.7;
+        }
+        self.t = self.t.saturating_add(1);
+        if self.coda_t.is_some() {
+            self.coda_t = self.coda_t.map(|c| c.saturating_add(1));
+        }
+        y * p.level * KLATT_LEVEL + hiss * p.consonants.clamp(0.0, 2.0)
+    }
+}
+
+/// Does `p` take the Klatt path (an LF source or Klatt's tract)?
+#[inline]
+fn is_klatt(p: &VoiceParams) -> bool {
+    p.source == Source::Lf || p.topology == Topology::Klatt
 }
 
 /// The per-control-period step of a one-pole glide with time constant `ms`.
@@ -2360,4 +2876,150 @@ mod tests {
             }
         }
     }
+
+    // MARK: the Klatt voice
+
+    /// The raw output of every pre-Klatt preset over onsets, codas, a cluster consonant and a
+    /// diphthong, hashed: these were taken before the Klatt voice was added (vox-sibilance-research
+    /// 2bfa80c), so a program on any of them sounds exactly as it did.
+    #[test]
+    fn the_voices_before_klatt_render_bit_for_bit_as_they_did() {
+        let want: [(&str, u64); 8] = [
+            ("robot", 0x2e8c1499349d2782),
+            ("robot-choir", 0x8651c1a4a338040c),
+            ("android", 0xea68da7ae0c1ed9f),
+            ("choir-aah", 0xd482b92f5e0dd2bb),
+            ("choir-ooh", 0x63824a775d9f1e50),
+            ("soprano", 0xc860156c68d8de9d),
+            ("bass-choir", 0x500a76c00462aefc),
+            ("talkbox", 0x831375a61dcd0b5a),
+        ];
+        for (name, hash) in want {
+            let p = preset(name).unwrap().params;
+            let mut h: u64 = 0xcbf29ce484222325;
+            let mut v = FormantVoice::new(11);
+            let syls = ["sa", "sha", "ka", "da+ih.t", "aa.s", "moo", ".t", "zh", "ree.f"];
+            for (i, syl) in syls.iter().enumerate() {
+                v.start(&p, 220.0 * (1.0 + i as f64 * 0.1), Syllable::parse(syl), 48000.0);
+                for n in 0..9000 {
+                    if n == 6000 {
+                        v.begin_coda(&p, 48000.0);
+                    }
+                    let s = v.sample(&p, 1.0, 48000.0);
+                    h = (h ^ s.to_bits()).wrapping_mul(0x100000001b3);
+                }
+            }
+            assert_eq!(h, hash, "{name} changed");
+        }
+    }
+
+    fn klatt_render(name: &str, syl: &str, hz: f64, ms: f64) -> Vec<f64> {
+        let p = preset(name).unwrap().params;
+        let mut v = FormantVoice::new(7);
+        v.start(&p, hz, Syllable::parse(syl), SR);
+        (0..(ms * 0.001 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect()
+    }
+
+    fn rms_db(x: &[f64]) -> f64 {
+        10.0 * libm::log10(x.iter().map(|s| s * s).sum::<f64>() / x.len().max(1) as f64 + 1e-24)
+    }
+
+    #[test]
+    fn the_klatt_voices_sing_every_syllable_bounded_and_deterministically() {
+        for name in ["klatt", "klatt-robot"] {
+            assert!(instrument_preset(&alloc::format!("voice-{name}")).is_some());
+            for o in Onset::ALL {
+                for coda in [Onset::None, Onset::S, Onset::T, Onset::M] {
+                    let syl = Syllable { onset: o, vowel: 0, glide: None, coda };
+                    let p = preset(name).unwrap().params;
+                    let run = || {
+                        let mut v = FormantVoice::new(5);
+                        v.start(&p, 300.0, Some(syl), SR);
+                        let mut out = Vec::new();
+                        for n in 0..12_000 {
+                            if n == 8_000 {
+                                v.begin_coda(&p, SR);
+                            }
+                            out.push(v.sample(&p, 1.0, SR));
+                        }
+                        out
+                    };
+                    let a = run();
+                    assert!(a.iter().all(|x| x.is_finite() && x.abs() < 4.0), "{name} {o:?}.{coda:?}");
+                    assert!(a.iter().zip(run()).all(|(x, y)| x.to_bits() == y.to_bits()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_klatt_s_is_a_band_well_under_its_vowel() {
+        for name in ["klatt", "klatt-robot"] {
+            let vowel = klatt_render(name, "aa", 329.63, 400.0);
+            let v = rms_db(&vowel[(0.2 * SR) as usize..(0.35 * SR) as usize]);
+            let s = klatt_render(name, "sa", 329.63, 400.0);
+            let w = &s[(0.002 * SR) as usize..(0.018 * SR) as usize];
+            let d = rms_db(w) - v;
+            assert!(d < -10.0 && d > -24.0, "{name}: s is {d:.1} dB against its vowel");
+            // and not a cymbal: little above 11 kHz (a 2nd difference weighs the top)
+            let top: Vec<f64> = w.windows(3).map(|x| x[0] - 2.0 * x[1] + x[2]).collect();
+            assert!(rms_db(&top) - rms_db(w) < 6.0, "{name}: {:.1}", rms_db(&top) - rms_db(w));
+        }
+    }
+
+    #[test]
+    fn pre_utterance_brings_the_klatt_vowel_nearer_the_step() {
+        // the time to half the settled vowel's level, with and without pre-utterance
+        let arrive = |pre: f64| {
+            let mut p = preset("klatt").unwrap().params;
+            p.preutter = pre;
+            p.scoop = 0.0;
+            let mut v = FormantVoice::new(7);
+            v.start(&p, 220.0, Syllable::parse("sa"), SR);
+            let x: Vec<f64> = (0..(0.4 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect();
+            let settled = rms_db(&x[(0.25 * SR) as usize..(0.35 * SR) as usize]);
+            let win = (0.004 * SR) as usize;
+            (0..x.len() / win)
+                .find(|k| rms_db(&x[k * win..(k + 1) * win]) > settled - 6.0)
+                .map_or(1e9, |k| (k * win) as f64 / SR * 1000.0)
+        };
+        let (late, early) = (arrive(0.0), arrive(1.0));
+        assert!(early + 25.0 < late, "with {early} ms, without {late} ms");
+        assert!(early < 30.0, "{early}");
+    }
+
+    #[test]
+    fn a_tied_klatt_note_springs_from_the_last_pitch_and_a_robot_snaps() {
+        let p = preset("klatt").unwrap().params;
+        let mut v = FormantVoice::new(7);
+        v.start_from(&p, 440.0, None, None, Some(220.0), SR);
+        assert!((v.kl.pitch.c + 1200.0).abs() < 1e-9);
+        for _ in 0..(0.2 * SR) as usize {
+            v.sample(&p, 1.0, SR);
+        }
+        assert!(v.kl.pitch.c.abs() < 20.0, "{}", v.kl.pitch.c);
+        // untied: a scoop from under the note
+        v.start_from(&p, 440.0, None, None, None, SR);
+        assert_eq!(v.kl.pitch.c, -p.scoop);
+        let r = preset("klatt-robot").unwrap().params;
+        v.start_from(&r, 440.0, None, None, Some(220.0), SR);
+        assert_eq!(v.kl.pitch.c, 0.0);
+    }
+
+    #[test]
+    fn f1_tracking_keeps_a_high_klatt_note_audible() {
+        let level = |track: f64, hz: f64| {
+            let mut p = preset("klatt").unwrap().params;
+            p.f1_track = track;
+            p.vibrato_depth = 0.0;
+            let mut v = FormantVoice::new(7);
+            v.start(&p, hz, Syllable::parse("ee"), SR);
+            let x: Vec<f64> = (0..(0.4 * SR) as usize).map(|_| v.sample(&p, 1.0, SR)).collect();
+            rms_db(&x[(0.2 * SR) as usize..(0.35 * SR) as usize])
+        };
+        let (mid, high, untracked) = (level(40.0, 220.0), level(40.0, 880.0), level(0.0, 880.0));
+        assert!((high - mid).abs() < 8.0, "A5 {high:.1} against A3 {mid:.1}");
+        assert!(high > untracked + 6.0, "tracked {high:.1}, untracked {untracked:.1}");
+    }
+
 }
