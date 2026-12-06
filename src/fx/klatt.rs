@@ -376,6 +376,64 @@ pub fn track_f1(f1: f64, f2: f64, b1: f64, f0: f64, margin: f64) -> (f64, f64, f
     (t1, t2, tb)
 }
 
+// MARK: the tract's losses
+
+/// The tract's damping strengths ([`VoiceParams::tract_damping`](super::formant::VoiceParams)):
+/// light, medium (the Klatt presets'), heavy. 0 is Klatt's 1980 bandwidths as they stand.
+pub const DAMPING_LIGHT: f64 = 0.35;
+pub const DAMPING_MEDIUM: f64 = 0.7;
+pub const DAMPING_HEAVY: f64 = 1.2;
+
+/// How much of `tract_damping` each formant takes, F1..F5: a tract's losses grow with frequency
+/// (wall vibration below 1 kHz, then viscosity, heat conduction and radiation above), so measured
+/// bandwidths do too: F1 ~50-100 Hz with the glottis closed, F3 ~150-250, F4 and F5 ~250-500
+/// (Hawks & Miller 1995; Fant 1972). Klatt's defaults sit at the narrow end of each.
+const LOSS: [f64; 5] = [0.35, 0.6, 1.0, 1.0, 1.2];
+/// F2, and F3 and up, are kept at least this × damping × F0 wide: once the harmonics are further
+/// apart than a formant is wide, the one harmonic on its peak stands out alone and whistles.
+const LOSS_F0: [f64; 2] = [0.4, 0.8];
+/// How much wider again a formant gets as the voice closes on a coda (× damping × closure).
+const LOSS_CLOSING: f64 = 2.0;
+/// F1's extra width while the glottis is open, Hz × damping: the subglottal tract's losses
+/// through the open glottis (Klatt & Klatt 1990's open-phase B1; Fant's source-tract
+/// interaction). It is what kills F1's ring within each period.
+pub const OPEN_B1_HZ: f64 = 180.0;
+
+/// Formant `k`'s (0: F1) bandwidth `bw` with damping `d` at pitch `f0`, the voice `closing`
+/// (0..1) into a coda. `d` 0: `bw` exactly.
+#[inline]
+pub fn damped_bw(k: usize, bw: f64, f0: f64, d: f64, closing: f64) -> f64 {
+    if d <= 0.0 {
+        return bw;
+    }
+    let mut b = bw * (1.0 + d * LOSS[k.min(LOSS.len() - 1)]);
+    if k >= 1 {
+        b = b.max(d * LOSS_F0[k.min(2) - 1] * f0);
+    }
+    b * (1.0 + LOSS_CLOSING * d * closing)
+}
+
+/// The level the damping takes from a vowel at pitch `f0`, given back (1 at `d` 0): wider
+/// formants pass less of the harmonics near their peaks, and more so on a high note, where the
+/// floor on F2 and up widens them most. Fitted to the Klatt presets' "a" at E4 and "ee" at A5
+/// (`examples/klatt_ring.rs --sweep`), so damping changes the ring and not the loudness.
+#[inline]
+pub fn damping_makeup(d: f64, f0: f64) -> f64 {
+    if d <= 0.0 {
+        return 1.0;
+    }
+    libm::pow(10.0, d * (0.3 + 2.8 * f0.clamp(0.0, 1500.0) * 0.001) / 20.0)
+}
+
+/// F1's bandwidth while the glottis is open. `lifted` is the vowel's own F1 over where F1
+/// tracking has put it (1: not lifted): on a high note F1 is tuned onto the first harmonic on
+/// purpose (that is what makes it carry), so the open phase's extra loss fades out with the lift
+/// and the high note keeps its level.
+#[inline]
+pub fn open_b1(b1: f64, d: f64, lifted: f64) -> f64 {
+    b1 + d.max(0.0) * OPEN_B1_HZ * lifted.clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,6 +504,26 @@ mod tests {
         assert_eq!(track_f1(310.0, 870.0, 60.0, 600.0, 0.0), (310.0, 870.0, 60.0));
         let (low, _, _) = track_f1(730.0, 1090.0, 60.0, 130.0, 40.0);
         assert_eq!(low, 730.0);
+    }
+
+    #[test]
+    fn damping_widens_the_high_formants_most_and_none_at_zero() {
+        for k in 0..5 {
+            assert_eq!(damped_bw(k, 130.0, 330.0, 0.0, 0.0), 130.0);
+            assert_eq!(damped_bw(k, 130.0, 330.0, 0.0, 1.0), 130.0);
+        }
+        assert_eq!(open_b1(80.0, 0.0, 1.0), 80.0);
+        assert_eq!(damping_makeup(0.0, 440.0), 1.0);
+        let d = DAMPING_MEDIUM;
+        // relative widening grows from F1 to F5
+        let r: alloc::vec::Vec<f64> = (0..5).map(|k| damped_bw(k, 100.0, 110.0, d, 0.0) / 100.0).collect();
+        assert!(r.windows(2).all(|w| w[1] >= w[0]) && r[4] > r[0], "{r:?}");
+        // a high note's harmonics further apart than a formant: F3 is kept at least 0.8 d F0 wide
+        assert!(damped_bw(2, 130.0, 880.0, d, 0.0) >= 0.8 * d * 880.0 - 1e-9);
+        // closing on a coda widens it again; an open glottis widens F1, less once F1 is lifted
+        assert!(damped_bw(2, 130.0, 330.0, d, 1.0) > 2.0 * damped_bw(2, 130.0, 330.0, d, 0.0));
+        assert!(open_b1(80.0, d, 1.0) > open_b1(80.0, d, 0.3) && open_b1(80.0, d, 0.3) > 80.0);
+        assert!(DAMPING_LIGHT < DAMPING_MEDIUM && DAMPING_MEDIUM < DAMPING_HEAVY);
     }
 
     #[test]
