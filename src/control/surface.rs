@@ -97,6 +97,7 @@ action_kinds! {
     SoundNext => "soundNext",
     RoleMute => "roleMute",
     StemMute => "stemMute",
+    StemSelect => "stemSelect",
     Macro => "macro",
     Panic => "panic",
     Stinger => "stinger",
