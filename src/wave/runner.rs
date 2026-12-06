@@ -748,6 +748,10 @@ struct FormantLane {
     pending: u32,
     /// Per voice: how its note is held and let go.
     gates: Vec<NoteGate>,
+    /// The pitch of the note struck last (Hz; 0: none yet): a Klatt voice's next note, struck
+    /// while that one is still held, springs from it.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    last_hz: f64,
 }
 
 /// The shortest a sung note holds its vowel (the nucleus), ms: the onset consonant and the first of the
@@ -789,6 +793,7 @@ impl FormantLane {
             vowel: params.vowel,
             pending: 0,
             gates: vec![NoteGate::default(); poly],
+            last_hz: 0.0,
         }
     }
 
@@ -796,7 +801,16 @@ impl FormantLane {
         let syl = formant::Syllable::from_code(self.pending);
         self.pending = 0;
         let p = self.params;
-        self.voices[v].start_at(&p, hz, syl, Some(self.vowel), sr);
+        // tied: another voice still holds its vowel or coda (only the Klatt voice uses it)
+        let tied = self.last_hz > 0.0
+            && self
+                .gates
+                .iter()
+                .enumerate()
+                .any(|(k, g)| k != v && g.armed && (g.hold_left > 0 || g.coda_left > 0));
+        let from = if tied { Some(self.last_hz) } else { None };
+        self.last_hz = hz;
+        self.voices[v].start_from(&p, hz, syl, Some(self.vowel), from, sr);
         self.gates[v] = NoteGate {
             coda_ms: syl.map_or(0.0, |s| s.coda.duration_ms()),
             ..NoteGate::default()
