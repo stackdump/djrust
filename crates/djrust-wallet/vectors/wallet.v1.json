@@ -1817,7 +1817,7 @@
     "beats-discovery-claim.v1": "z4EBG9j6qHjVLb5PQqrSURjPzNxj88yhjmH3YaGQy9ByNB3SFX9",
     "beats-post.v1": "z4EBG9j1QksEeNUpP6ggPPEkqWeejAYVNww8DKRsQ2KHB7wvV21",
     "beats-snapshot.v1": "z4EBG9j4WfgGAXsQMBpw4Aq9MekLjBPvt2TVcwEgiGxxagSe6dW",
-    "beats-track.v1": "z4EBG9j8AL1kADA9moPtLT1phKqdtmafjbpnu8m3HZaTthiULFV",
+    "beats-track.v1": "z4EBG9izLZ1H2k1EZSguyxSqwzyUGixBer2QtTt76jvibLdt3Zi",
     "bitwrap-chart-claim.v1": "z4EBG9jAS4vJ59PuhezehRJM4UNBwZfB2zkPsjKueM6cZ7eDRNa",
     "bitwrap-invite-accept.v1": "z4EBG9jBd6PJsjyTmHTdt5tAZCwJMW2DF28cXDcGcr8hkjKFWtq",
     "bitwrap-invite.v1": "z4EBG9jDpJKsd5ZN8axby6mcWtVrdyfiVFoDSwFzE9a6VYziPPN",
@@ -1962,77 +1962,6 @@
         "validFrom": "2026-09-21T14:13:20Z"
       },
       "credentialCid": "z4EBG9jDnsK3auPNuiaj1Jxw9HCU9K9xQKHp3iftYUcc9JNUqFF"
-    },
-    "invite": {
-      "bytes": 961,
-      "credential": {
-        "@context": [
-          "https://www.w3.org/ns/credentials/v2",
-          "https://bitwrap.io/ns/credentials/v1"
-        ],
-        "credentialSchema": {
-          "id": "https://bitwrap.io/schema/bitwrap-invite.v1.schema.json",
-          "type": "JsonSchema"
-        },
-        "credentialSubject": {
-          "@type": "BitwrapInvite",
-          "code": "0xa742e5aab99d0062ef403d3921a1a2bc",
-          "inviter": "did:pkh:eip155:1:0xed30B250eE2a9C3F9742Ddd27dC52F4E92b7a8c9",
-          "v": 1
-        },
-        "issuer": "did:pkh:eip155:1:0xed30B250eE2a9C3F9742Ddd27dC52F4E92b7a8c9",
-        "proof": {
-          "created": "2026-09-21T14:13:20Z",
-          "cryptosuite": "bitwrap-eip712-jcs-2026",
-          "disclosureRoot": "0x9e06b4a9a405a54023b22990df5c87fa1008ec9ad5ccc2e17f869e40fdbc0c32",
-          "proofPurpose": "assertionMethod",
-          "proofValue": "zBkKhYv5dD96WCPjm2hehpVH5EfkitN3fD2ZSRAViDcsnSaa93ujJ1J3WZy1569RbpNXku7eQoTYzCQwh6KXgANnqp",
-          "type": "DataIntegrityProof",
-          "verificationMethod": "did:pkh:eip155:1:0xed30B250eE2a9C3F9742Ddd27dC52F4E92b7a8c9#blockchainAccountId"
-        },
-        "type": [
-          "VerifiableCredential",
-          "BitwrapCredential"
-        ],
-        "validFrom": "2026-09-21T14:13:20Z"
-      },
-      "credentialCid": "z4EBG9j2AvLusRwpWRr1aFYsKG5WE65haLjiin36R3bZhuJ1wbG"
-    },
-    "inviteAccept": {
-      "bytes": 1064,
-      "credential": {
-        "@context": [
-          "https://www.w3.org/ns/credentials/v2",
-          "https://bitwrap.io/ns/credentials/v1"
-        ],
-        "credentialSchema": {
-          "id": "https://bitwrap.io/schema/bitwrap-invite-accept.v1.schema.json",
-          "type": "JsonSchema"
-        },
-        "credentialSubject": {
-          "@type": "BitwrapInviteAccept",
-          "invite": "z4EBG9j2AvLusRwpWRr1aFYsKG5WE65haLjiin36R3bZhuJ1wbG",
-          "inviter": "did:pkh:eip155:1:0xed30B250eE2a9C3F9742Ddd27dC52F4E92b7a8c9",
-          "member": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319",
-          "v": 1
-        },
-        "issuer": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319",
-        "proof": {
-          "created": "2026-09-21T14:13:20Z",
-          "cryptosuite": "bitwrap-eip712-jcs-2026",
-          "disclosureRoot": "0x881e0deac87d0aabe59ec6d78b83f034ceaac4dfbd08578a2cf06d25e3940ddf",
-          "proofPurpose": "assertionMethod",
-          "proofValue": "zKCpFa4EKnw4MDmR4Ee5awQn7nBrswPryeDkXATyMnAJsxsDj99rXgYFEQ5MfwgTDEEwcVRuVaZbYbWvdtZqFGd93y",
-          "type": "DataIntegrityProof",
-          "verificationMethod": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319#blockchainAccountId"
-        },
-        "type": [
-          "VerifiableCredential",
-          "BitwrapCredential"
-        ],
-        "validFrom": "2026-09-21T14:13:20Z"
-      },
-      "credentialCid": "z4EBG9izBZHTbLshcTrtpMkpfBWpZ7HbkAmqda4Zp6TZCzRVU3v"
     },
     "post": {
       "bytes": 1086,

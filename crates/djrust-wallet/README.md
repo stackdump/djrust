@@ -1,7 +1,7 @@
 # djrust-wallet
 
 **The bitwrap identity wallet core.** It gives a user a self-held identity and signs what they
-share (a track, a whole DJ snapshot, an invite, a "charted by" claim) as a W3C Verifiable
+share (a track, a whole DJ snapshot, a "charted by" claim) as a W3C Verifiable
 Credential that anyone can check offline. The same code runs in the browser (wasm), on Android
 and iOS (FFI), on the desktop and in the storage service, so every platform signs and verifies
 the same bytes.
@@ -14,7 +14,6 @@ the same bytes.
   its standard and lists the gaps, starting with this one: the cryptosuite
   `bitwrap-eip712-jcs-2026` is not a W3C suite.
 - **Statements:**
-  - invites and their accepts (`invites`);
   - self-revocation (`revocation`);
   - charted-by claims (`chart`);
   - discovery claims and posts (`claims`, `posts`);

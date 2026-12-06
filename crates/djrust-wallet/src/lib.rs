@@ -6,7 +6,7 @@
 //!   Integrity proof whose hashing is the W3C `ecdsa-jcs-2019` suite's, signed with secp256k1
 //!   over EIP-712 ([credential]).
 //! - Also here: salted selective disclosure, `$id`-addressed schemas with pinned CIDs, the
-//!   statements (invites, revocations, charted-by claims, snapshot shares, posts), beats legacy
+//!   statements (revocations, charted-by claims, snapshot shares, posts), beats legacy
 //!   signing and Merkle-batch anchoring logic.
 //!
 //! No I/O, no network and no key storage. Each platform's custody (Android Keystore, browser
@@ -21,7 +21,6 @@ pub mod claims;
 pub mod credential;
 pub mod eip712;
 pub mod encoding;
-pub mod invites;
 pub mod jcs;
 pub mod key;
 pub mod legacy;

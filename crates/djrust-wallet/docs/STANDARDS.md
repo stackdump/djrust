@@ -55,8 +55,8 @@ Every signed statement is one VC Data Model 2.0 credential:
   "type": ["VerifiableCredential", "BitwrapCredential"],
   "issuer": "did:pkh:eip155:1:0x…",
   "validFrom": "2026-11-11T10:00:00Z",
-  "credentialSchema": {"id": "https://bitwrap.io/schema/bitwrap-invite.v1.schema.json", "type": "JsonSchema"},
-  "credentialSubject": {"@type": "BitwrapInvite", "v": 1, "inviter": "did:pkh:…", "code": "0x…"},
+  "credentialSchema": {"id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json", "type": "JsonSchema"},
+  "credentialSubject": {"@type": "BitwrapRevocation", "v": 1, "id": "did:pkh:…"},
   "proof": {
     "type": "DataIntegrityProof",
     "cryptosuite": "bitwrap-eip712-jcs-2026",
@@ -72,7 +72,7 @@ Every signed statement is one VC Data Model 2.0 credential:
 - `validUntil` (and `proof.expires`) appear only when the credential expires.
 - Times are written in one form only, `YYYY-MM-DDTHH:MM:SSZ`, so the bytes depend only on the instant.
 - The credential has no `id`. It is named by its CID: JCS bytes of the whole credential, proof
-  included, then sha2-256, then CIDv1 dag-json, base58btc. An invite accept names its invite this way.
+  included, then sha2-256, then CIDv1 dag-json, base58btc.
 - Parsing is strict: a credential must be exactly what this crate writes for what it says. Extra
   members, other contexts and other suites are refused rather than ignored.
 
@@ -80,12 +80,16 @@ The statements and their schemas:
 
 | statement | schema `$id` (https://bitwrap.io/schema/…) | `credentialSubject` | issuer |
 |---|---|---|---|
-| invite | `bitwrap-invite.v1` | `BitwrapInvite`: `inviter`, `code`, `securedIn`? | the inviter |
-| invite accept | `bitwrap-invite-accept.v1` | `BitwrapInviteAccept`: `invite` (CID of the invite credential), `inviter`, `member` | the member |
+| invite (retired 2026-12-06) | `bitwrap-invite.v1` | `BitwrapInvite`: `inviter`, `code`, `securedIn`? | the inviter |
+| invite accept (retired 2026-12-06) | `bitwrap-invite-accept.v1` | `BitwrapInviteAccept`: `invite` (CID of the invite credential), `inviter`, `member` | the member |
 | revocation | `bitwrap-revocation.v1` | `BitwrapRevocation`: `id` = the revoked DID | the revoked DID itself |
 | charted by | `bitwrap-chart-claim.v1` | `BitwrapChartClaim`: `id` = `ipfs://<track CID>`, `chartedBy`, `member`, `render` | the charter |
 | snapshot share | `bitwrap-snapshot-share.v1` | `BitwrapSnapshotShare`: `id` = `ipfs://<DjSnapshot CID>` | whoever shares it |
 | track share, discovery claim, post | `beats-track.v1`, `beats-discovery-claim.v1`, `beats-post.v1` (beats.bitwrap.io) | the payload | the signer |
+
+Invites and their accepts are retired (2026-12-06): this crate no longer builds or checks them and
+no app offers them. Their schema documents and JSON-LD terms stay published, at the same `$id`s and
+CIDs, so invites already issued still parse and verify as credentials.
 
 A subject that is a CID-addressed document uses `ipfs://<cid>` as its `id`, so it is a URL as
 VC 2.0 requires.

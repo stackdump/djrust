@@ -10,7 +10,7 @@
 use djrust_wallet::credential::{self, Credential, Disclosure, Unsigned};
 use djrust_wallet::key::{self, did};
 use djrust_wallet::merkle::{disclosure, Scheme};
-use djrust_wallet::{base58, chart, cid, claims, hex, invites, jcs, keccak, legacy, posts, revocation, schema, snapshot, snapshot_share, time, Reason};
+use djrust_wallet::{base58, chart, cid, claims, hex, jcs, keccak, legacy, posts, revocation, schema, snapshot, snapshot_share, time, Reason};
 use serde_json::{json, Map, Value};
 
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/vectors/wallet.v1.json");
@@ -41,16 +41,9 @@ const NOW: u64 = 1_790_000_000;
 /// The statement credentials: (name, schema, subject, key seed, validUntil). Built from fixed
 /// inputs so they regenerate the same.
 fn statements(v: &Value) -> Vec<(&'static str, &'static schema::SchemaDoc, Value, &'static str, u64)> {
-    let inviter = did_of("bitwrap-vector-1");
     let member = did_of("bitwrap-vector-2");
-    let code: [u8; 16] = kh("invite-code")[..16].try_into().unwrap();
-    let invite = invites::data(&inviter, &code, None).unwrap();
-    // the same inputs as the "invite" statement below, so the accept names that credential
-    let invite_cred = sign_with(&schema::BITWRAP_INVITE_V1, &invite, "bitwrap-vector-1", 0, b"invite");
     let track = s(&v["snapshot"], "cid");
     vec![
-        ("invite", &schema::BITWRAP_INVITE_V1, invite, "bitwrap-vector-1", 0),
-        ("inviteAccept", &schema::BITWRAP_INVITE_ACCEPT_V1, invites::accept_data(&invite_cred.cid(), &inviter, &member).unwrap(), "bitwrap-vector-2", 0),
         ("revocation", &schema::BITWRAP_REVOCATION_V1, revocation::data(&member), "bitwrap-vector-2", 0),
         (
             "chartClaim",
@@ -369,10 +362,10 @@ fn credentials_are_strict_and_tamper_evident() {
 #[test]
 fn credential_shape_follows_the_standards() {
     let v = vectors();
-    let c = &v["statements"]["invite"]["credential"];
+    let c = &v["statements"]["revocation"]["credential"];
     assert_eq!(c["@context"], json!(["https://www.w3.org/ns/credentials/v2", "https://bitwrap.io/ns/credentials/v1"]));
     assert_eq!(c["type"], json!(["VerifiableCredential", "BitwrapCredential"]));
-    assert_eq!(c["credentialSchema"], json!({"id": "https://bitwrap.io/schema/bitwrap-invite.v1.schema.json", "type": "JsonSchema"}));
+    assert_eq!(c["credentialSchema"], json!({"id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json", "type": "JsonSchema"}));
     let p = &c["proof"];
     assert_eq!(p["type"], "DataIntegrityProof");
     assert_eq!(p["cryptosuite"], "bitwrap-eip712-jcs-2026");
@@ -444,9 +437,6 @@ fn statement_vectors() {
     let get = |n: &str| Credential::from_json(&st[n]["credential"]).unwrap();
     let now = NOW + 10;
     let member = did_of("bitwrap-vector-2");
-    let (invite, accept) = (get("invite"), get("inviteAccept"));
-    assert_eq!(invites::check(&invite, now, 300).unwrap().signer_did, did_of("bitwrap-vector-1"));
-    assert_eq!(invites::check_accept(&accept, &invite, now, 300).unwrap().signer_did, member);
     assert_eq!(revocation::check(&get("revocation"), now, 300).unwrap().signer_did, member);
     let claim = chart::check(&get("chartClaim"), &v["snapshot"]["doc"], now, 300).unwrap();
     assert_eq!(claim.track, s(&v["snapshot"], "cid"));
@@ -470,7 +460,7 @@ fn statement_checks_refuse_the_wrong_thing() {
     let get = |n: &str| Credential::from_json(&st[n]["credential"]).unwrap();
     let now = NOW + 10;
     // a statement under another schema
-    assert_eq!(invites::check(&get("revocation"), now, 300).unwrap_err().reason, Reason::WrongSchema);
+    assert_eq!(revocation::check(&get("chartClaim"), now, 300).unwrap_err().reason, Reason::WrongSchema);
     // a revocation of someone else
     let rev = revocation::data(&did_of("bitwrap-vector-1"));
     let c = sign_with(&schema::BITWRAP_REVOCATION_V1, &rev, "bitwrap-vector-2", 0, b"x");
@@ -505,10 +495,6 @@ fn statement_checks_refuse_the_wrong_thing() {
     if let Ok(c) = Credential::from_json(&forged) {
         assert_eq!(credential::check_schema(&c, None).err().map(|f| f.reason), Some(Reason::WrongSchema));
     }
-    // an accept of a different invite
-    let code: [u8; 16] = kh("another")[..16].try_into().unwrap();
-    let inv2 = sign_with(&schema::BITWRAP_INVITE_V1, &invites::data(&did_of("bitwrap-vector-1"), &code, None).unwrap(), "bitwrap-vector-1", 0, b"y");
-    assert_eq!(invites::check_accept(&get("inviteAccept"), &inv2, now, 300).unwrap_err().reason, Reason::ClaimMismatch);
 }
 
 #[test]

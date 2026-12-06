@@ -380,7 +380,7 @@ fn check_signature(proof: &Value, document_hash: &[u8; 32], sig: &EthSignature) 
 }
 
 /// Signature, issuer and validity window (`now` is injected). The statement's own rules are the
-/// schema-specific checks' (invites, claims, posts, ...).
+/// schema-specific checks' (revocations, claims, posts, ...).
 pub fn verify(c: &Credential, now: u64, skew: u64) -> Verification {
     let u = &c.unsigned;
     if did::parse(&u.issuer).is_none() {

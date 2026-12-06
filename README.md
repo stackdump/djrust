@@ -145,7 +145,7 @@ from the original Swift app (`swift/`). Their format IDs are written in djrust's
 ## The wallet
 
 `crates/djrust-wallet` is a second package in this workspace: the bitwrap identity wallet core.
-It handles did:pkh identities, and it signs shares, snapshots, invites and charted-by claims as
+It handles did:pkh identities, and it signs shares, snapshots and charted-by claims as
 W3C Verifiable Credentials. It does no I/O and keeps no keys. The engine does not depend on it.
 See its [README](crates/djrust-wallet/README.md) and the
 [standards mapping](crates/djrust-wallet/docs/STANDARDS.md).

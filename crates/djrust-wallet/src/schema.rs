@@ -60,9 +60,11 @@ pub static BEATS_POST_V1: SchemaDoc = schema!("beats-post.v1");
 /// A whole DJ session at one moment (decks, mixer, vocoders). Unsigned data: it is signed by
 /// reference, under [BITWRAP_SNAPSHOT_SHARE_V1].
 pub static DJ_SNAPSHOT_V1: SchemaDoc = schema!("dj-snapshot.v1");
-/// A bearer invite code: a member vouches for whoever redeems it.
+/// A bearer invite code. Retired 2026-12-06: nothing in this crate signs or checks one any more
+/// (the `invites` module is gone); the schema stays registered, at its pinned CID, so invites
+/// already issued still parse and verify as credentials.
 pub static BITWRAP_INVITE_V1: SchemaDoc = schema!("bitwrap-invite.v1");
-/// The redeemer's half of a membership: accepts one invite, by its credential CID.
+/// An invite's acceptance. Retired 2026-12-06, as [BITWRAP_INVITE_V1].
 pub static BITWRAP_INVITE_ACCEPT_V1: SchemaDoc = schema!("bitwrap-invite-accept.v1");
 /// A member's pre-signed revocation of their own identity.
 pub static BITWRAP_REVOCATION_V1: SchemaDoc = schema!("bitwrap-revocation.v1");
