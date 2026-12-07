@@ -278,8 +278,28 @@ impl Onset {
         )
     }
 
-    /// How long a consonant on its own lasts (as a cluster member or a coda), ms.
+    /// How long a consonant on its own lasts (as a cluster member or a coda), ms, for every voice
+    /// but the Klatt ones: the timing the voices had before the banded consonants
+    /// ([`Onset::duration_ms_for`]).
     pub fn duration_ms(self) -> f64 {
+        self.duration_ms_for(false)
+    }
+
+    /// How long a consonant on its own lasts, ms. `banded`: the shorter consonants the Klatt voices
+    /// sing (vox-sibilance-research); the other voices keep the old timing, so a program on them
+    /// sounds exactly as it did.
+    pub fn duration_ms_for(self, banded: bool) -> f64 {
+        if !banded {
+            return match self {
+                Onset::Ch | Onset::Jh => 95.0,
+                Onset::B | Onset::D | Onset::G | Onset::P | Onset::T | Onset::K => 55.0,
+                Onset::M | Onset::N | Onset::Ng => 70.0,
+                Onset::L | Onset::R | Onset::W | Onset::Y => 60.0,
+                Onset::H => 50.0,
+                Onset::None => 0.0,
+                _ => 85.0,
+            };
+        }
         match self {
             Onset::None => 0.0,
             Onset::B | Onset::D | Onset::G | Onset::P | Onset::T | Onset::K => 55.0,
@@ -291,8 +311,41 @@ impl Onset {
         }
     }
 
-    /// How the onset sounds (see [`OnsetShape`]).
+    /// How the onset sounds (see [`OnsetShape`]), for every voice but the Klatt ones: the
+    /// fricatives as they were before the banded consonants ([`Onset::shape_for`]).
     pub fn shape(self) -> OnsetShape {
+        self.shape_for(false)
+    }
+
+    /// How the onset sounds. `banded`: the Klatt voices' shorter, band-limited fricatives
+    /// (vox-sibilance-research); otherwise the old gaps and levels, bit for bit.
+    pub fn shape_for(self, banded: bool) -> OnsetShape {
+        let s = self.shape_banded();
+        if banded {
+            return s;
+        }
+        let (gap_ms, fricative, murmur_ms) = match self {
+            Onset::S => (90.0, s.fricative, s.murmur_ms),
+            Onset::F => (70.0, s.fricative, s.murmur_ms),
+            Onset::Z => (70.0, s.fricative, 70.0),
+            Onset::Sh => (100.0, 0.55, s.murmur_ms),
+            Onset::Zh => (75.0, 0.32, 75.0),
+            Onset::Th => (80.0, s.fricative, s.murmur_ms),
+            Onset::Dh => (s.gap_ms, 0.10, s.murmur_ms),
+            Onset::Ch => (100.0, 0.5, s.murmur_ms),
+            Onset::Jh => (85.0, 0.30, 85.0),
+            _ => return s,
+        };
+        OnsetShape {
+            gap_ms,
+            fricative,
+            murmur_ms,
+            ..s
+        }
+    }
+
+    /// The banded table: what the Klatt voices sing.
+    fn shape_banded(self) -> OnsetShape {
         let o = OnsetShape::default();
         let locus = |f1: f64, f2: f64, f3: f64| Some([f1, f2, f3]);
         match self {
@@ -978,82 +1031,66 @@ pub const PRESETS: [VoicePreset; 10] = [
     VoicePreset {
         name: "choir-aah",
         summary: "six glottal voices singing aah, a slow vibrato that comes in late",
-        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
-        params: VoiceParams {
-            consonants: 0.7,
-            ..p(
-                Source::Glottal,
-                Topology::Cascade,
-                5.0,
-                90.0,
-                0.0,
-                (5.0, 22.0, 300.0),
-                6,
-                14.0,
-                6.0,
-                0.08,
-            )
-        },
+        params: p(
+            Source::Glottal,
+            Topology::Cascade,
+            5.0,
+            90.0,
+            0.0,
+            (5.0, 22.0, 300.0),
+            6,
+            14.0,
+            6.0,
+            0.08,
+        ),
     },
     VoicePreset {
         name: "choir-ooh",
         summary: "six glottal voices singing ooh, darker and rounder",
-        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
-        params: VoiceParams {
-            consonants: 0.8,
-            ..p(
-                Source::Glottal,
-                Topology::Cascade,
-                6.0,
-                110.0,
-                -0.5,
-                (4.8, 20.0, 300.0),
-                6,
-                12.0,
-                6.0,
-                0.06,
-            )
-        },
+        params: p(
+            Source::Glottal,
+            Topology::Cascade,
+            6.0,
+            110.0,
+            -0.5,
+            (4.8, 20.0, 300.0),
+            6,
+            12.0,
+            6.0,
+            0.06,
+        ),
     },
     VoicePreset {
         name: "soprano",
         summary: "a bright choir: formants up four semitones",
-        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
-        params: VoiceParams {
-            consonants: 0.7,
-            ..p(
-                Source::Glottal,
-                Topology::Cascade,
-                5.0,
-                80.0,
-                4.0,
-                (5.5, 28.0, 250.0),
-                4,
-                10.0,
-                5.0,
-                0.1,
-            )
-        },
+        params: p(
+            Source::Glottal,
+            Topology::Cascade,
+            5.0,
+            80.0,
+            4.0,
+            (5.5, 28.0, 250.0),
+            4,
+            10.0,
+            5.0,
+            0.1,
+        ),
     },
     VoicePreset {
         name: "bass-choir",
         summary: "a deep choir: formants down three semitones",
-        // its glottal voices are ~10 dB under a saw: the consonants down, to keep an s ~12 dB under the vowel
-        params: VoiceParams {
-            consonants: 0.45,
-            ..p(
-                Source::Glottal,
-                Topology::Cascade,
-                6.0,
-                120.0,
-                -3.0,
-                (4.5, 15.0, 350.0),
-                5,
-                10.0,
-                5.0,
-                0.05,
-            )
-        },
+        params: p(
+            Source::Glottal,
+            Topology::Cascade,
+            6.0,
+            120.0,
+            -3.0,
+            (4.5, 15.0, 350.0),
+            5,
+            10.0,
+            5.0,
+            0.05,
+        ),
     },
     VoicePreset {
         name: "talkbox",
@@ -1531,8 +1568,8 @@ impl FormantVoice {
         self.coda = syllable.map_or(Onset::None, |s| s.coda);
         self.coda_t = None;
         self.glide_to = syllable.and_then(|s| s.glide).map(|g| g as f64);
-        let os = self.onset.shape();
         let klatt = is_klatt(p);
+        let os = self.onset.shape_for(klatt);
         let mut glide_ms = if self.onset != Onset::None && os.glide_ms > 0.0 {
             os.glide_ms
         } else {
@@ -1568,7 +1605,7 @@ impl FormantVoice {
             self.burst.set(false, os.burst_hz * shift, 1.2, sr);
         }
         if os.fricative > 0.0 {
-            self.set_fric(os.fric_hz, sr);
+            self.set_fric(os.fric_hz, klatt, sr);
         }
         if !self.sounding {
             for bank in self.banks.iter_mut() {
@@ -1786,10 +1823,8 @@ impl FormantVoice {
             self.murmur_lp += (y - self.murmur_lp) * (1.0 - libm::exp(-2.0 * PI * 400.0 / sr));
             y = y * (1.0 - murmur) + self.murmur_lp * murmur;
         }
-        // the burst and the sibilant, outside the tract: summed apart from the voice, so the
-        // preset's makeup `level` (talkbox 8, android 4.5, there to lift a quiet parallel tract)
-        // does not lift the hiss with it
-        let mut hiss = 0.0;
+        // the burst and the sibilant, outside the tract (the voices before the Klatt ones keep the
+        // hiss they had: a high-passed noise inside the preset's level, bit for bit)
         if os.burst > 0.0 {
             let at = if os.aspirate > 0.0 || os.burst_first {
                 0.0
@@ -1798,15 +1833,12 @@ impl FormantVoice {
             };
             if t_ms >= at && t_ms < at + 12.0 {
                 let e = 1.0 - (t_ms - at) / 12.0;
-                hiss += self.burst.tick(noise) * os.burst * e;
+                y += self.burst.tick(noise) * os.burst * e;
             }
         }
-        if os.fricative > 0.0 && t_ms < os.gap_ms + FRIC_FALL_MS - FRIC_OVERLAP_MS {
-            // a sung s swells and hands over to the vowel; a hat's hit is instant and flat. Rise
-            // smoothly, fall smoothly across the voicing's start
-            let e = smooth(t_ms / FRIC_RISE_MS)
-                * (1.0 - smooth((t_ms - os.gap_ms + FRIC_OVERLAP_MS) / FRIC_FALL_MS));
-            hiss += self.fric_lp.tick(self.fric.tick(noise)) * os.fricative * e;
+        if os.fricative > 0.0 && t_ms < os.gap_ms + 15.0 {
+            let e = (t_ms / 10.0).min(1.0) * (1.0 - ((t_ms - os.gap_ms) / 15.0).clamp(0.0, 1.0));
+            y += self.fric.tick(noise) * os.fricative * e;
         }
         // the coda's noise: a stop's burst after its closure, a fricative's hiss
         if c_ms >= 0.0 {
@@ -1814,26 +1846,31 @@ impl FormantVoice {
             if cs.burst > 0.0 {
                 let at = if cs.burst_first { 0.0 } else { release };
                 if c_ms >= at && c_ms < at + 12.0 {
-                    hiss += self.burst.tick(noise) * cs.burst * (1.0 - (c_ms - at) / 12.0);
+                    y += self.burst.tick(noise) * cs.burst * (1.0 - (c_ms - at) / 12.0);
                 }
             }
             if cs.fricative > 0.0 {
-                let e = smooth((c_ms - 8.0) / FRIC_RISE_MS)
-                    * (1.0 - smooth((c_ms - self.coda.duration_ms() + FRIC_FALL_MS) / FRIC_FALL_MS));
-                hiss += self.fric_lp.tick(self.fric.tick(noise)) * cs.fricative * e;
+                let e = ((c_ms - 8.0) / 12.0).clamp(0.0, 1.0)
+                    * (1.0 - ((c_ms - self.coda.duration_ms() + 20.0) / 20.0).clamp(0.0, 1.0));
+                y += self.fric.tick(noise) * cs.fricative * e;
             }
         }
         self.t = self.t.saturating_add(1);
         if self.coda_t.is_some() {
             self.coda_t = self.coda_t.map(|c| c.saturating_add(1));
         }
-        y * p.level + hiss * p.consonants.clamp(0.0, 2.0)
+        y * p.level
     }
 
-    /// A sibilant's band around `hz`: high-passed at [`FRIC_LO`] × and low-passed at [`FRIC_HI`] ×.
-    fn set_fric(&mut self, hz: f64, sr: f64) {
-        self.fric.set(true, hz * FRIC_LO, 0.7, sr);
-        self.fric_lp.set_low(hz * FRIC_HI, 0.7, sr);
+    /// A fricative's noise filter. `banded` (the Klatt voices): a band around `hz`, high-passed at
+    /// [`FRIC_LO`] × and low-passed at [`FRIC_HI`] ×; otherwise high-passed at `hz`, as before.
+    fn set_fric(&mut self, hz: f64, banded: bool, sr: f64) {
+        if banded {
+            self.fric.set(true, hz * FRIC_LO, 0.7, sr);
+            self.fric_lp.set_low(hz * FRIC_HI, 0.7, sr);
+        } else {
+            self.fric.set(true, hz, 0.7, sr);
+        }
     }
 
     /// The note is being let go: close on its coda, if it has one. Returns how long the
@@ -1842,7 +1879,8 @@ impl FormantVoice {
         if self.coda == Onset::None || self.coda_t.is_some() || !self.sounding {
             return 0.0;
         }
-        let cs = self.coda.shape();
+        let klatt = is_klatt(p);
+        let cs = self.coda.shape_for(klatt);
         let shift = cents(p.formant_shift * 100.0);
         self.coda_t = Some(0);
         self.glide_to = None;
@@ -1856,9 +1894,9 @@ impl FormantVoice {
             self.burst.set(false, cs.burst_hz * shift, 1.2, sr);
         }
         if cs.fricative > 0.0 {
-            self.set_fric(cs.fric_hz, sr);
+            self.set_fric(cs.fric_hz, klatt, sr);
         }
-        if is_klatt(p) {
+        if klatt {
             self.kl.co_fric = if cs.fricative > 0.0 {
                 fric_row(klatt::Frication::fricative(self.coda))
             } else {
@@ -1870,7 +1908,7 @@ impl FormantVoice {
                 [0.0; 8]
             };
         }
-        self.coda.duration_ms()
+        self.coda.duration_ms_for(klatt)
     }
 
     // MARK: the Klatt path
@@ -2021,7 +2059,7 @@ impl FormantVoice {
         self.ctl -= 1;
 
         // the onset, at its pace: voicing, murmur, aspiration
-        let os = self.onset.shape();
+        let os = self.onset.shape_for(true);
         let to = t_ms * self.kl.pace;
         let ramp = 5.0;
         self.voicing = if !self.nucleus {
@@ -2044,7 +2082,7 @@ impl FormantVoice {
             aspiration += os.aspirate * (1.0 - self.voicing);
         }
         // the coda, as every voice closes it
-        let cs = self.coda.shape();
+        let cs = self.coda.shape_for(true);
         let mut c_ms = -1.0;
         if let Some(ct) = self.coda_t {
             c_ms = ct as f64 * ms;
@@ -2179,7 +2217,7 @@ impl FormantVoice {
             }
             if cs.fricative > 0.0 {
                 fe_co = smooth((c_ms - 8.0) / FRIC_RISE_MS)
-                    * (1.0 - smooth((c_ms - self.coda.duration_ms() + FRIC_FALL_MS) / FRIC_FALL_MS))
+                    * (1.0 - smooth((c_ms - self.coda.duration_ms_for(true) + FRIC_FALL_MS) / FRIC_FALL_MS))
                     * cs.fricative;
             }
         }
@@ -2226,7 +2264,7 @@ impl FormantVoice {
 
 /// Does `p` take the Klatt path (an LF source or Klatt's tract)?
 #[inline]
-fn is_klatt(p: &VoiceParams) -> bool {
+pub(crate) fn is_klatt(p: &VoiceParams) -> bool {
     p.source == Source::Lf || p.topology == Topology::Klatt
 }
 
@@ -2936,19 +2974,20 @@ mod tests {
     // MARK: the Klatt voice
 
     /// The raw output of every pre-Klatt preset over onsets, codas, a cluster consonant and a
-    /// diphthong, hashed: these were taken before the Klatt voice was added (vox-sibilance-research
-    /// 2bfa80c), so a program on any of them sounds exactly as it did.
+    /// diphthong, hashed: these were taken from the engine beatscript.app served before the Klatt
+    /// voices (22433d7, tag known-good-2026-12-06), before the banded consonants too, which only the
+    /// Klatt voices sing. A program on any of them sounds exactly as it did.
     #[test]
     fn the_voices_before_klatt_render_bit_for_bit_as_they_did() {
         let want: [(&str, u64); 8] = [
-            ("robot", 0x2e8c1499349d2782),
-            ("robot-choir", 0x8651c1a4a338040c),
-            ("android", 0xea68da7ae0c1ed9f),
-            ("choir-aah", 0xd482b92f5e0dd2bb),
-            ("choir-ooh", 0x63824a775d9f1e50),
-            ("soprano", 0xc860156c68d8de9d),
-            ("bass-choir", 0x500a76c00462aefc),
-            ("talkbox", 0x831375a61dcd0b5a),
+            ("robot", 0xbe2f2da591b87598),
+            ("robot-choir", 0xec3b682741d2b47d),
+            ("android", 0x37a0f83c511c0c76),
+            ("choir-aah", 0x98ffbcaf332614b8),
+            ("choir-ooh", 0xaa2c6b1217c7eebc),
+            ("soprano", 0x0eaf717045194e5a),
+            ("bass-choir", 0x6b5cdf7f22c0f66c),
+            ("talkbox", 0x5c6830bc9c29c1cb),
         ];
         for (name, hash) in want {
             let p = preset(name).unwrap().params;

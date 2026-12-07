@@ -812,7 +812,7 @@ impl FormantLane {
         self.last_hz = hz;
         self.voices[v].start_from(&p, hz, syl, Some(self.vowel), from, sr);
         self.gates[v] = NoteGate {
-            coda_ms: syl.map_or(0.0, |s| s.coda.duration_ms()),
+            coda_ms: syl.map_or(0.0, |s| s.coda.duration_ms_for(formant::is_klatt(&p))),
             ..NoteGate::default()
         };
     }
