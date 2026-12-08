@@ -1,9 +1,8 @@
 # djrust
 
-**djrust is the DJ Rust audio engine behind [BeatScript](https://beatscript.app) and
-[beats.bitwrap.io](https://beats.bitwrap.io).** BeatScript is a small language for writing whole
-music tracks as text, and beatscript.app is where you write, play and share them; this crate is
-the engine that turns a track into sound there. It composes, plays and mixes deterministic
+**djrust is the DJ Rust audio engine behind [BeatScript](https://beatscript.app).** BeatScript
+is a small language for writing whole music tracks as text, and beatscript.app is where you
+write, play and share them; this crate is the engine that turns a track into sound there. It composes, plays and mixes deterministic
 generative tracks: give it a genre, a seed and a structure, and it writes the track (a Petri-net
 project), runs it on its wave engine, and renders the audio. The same input renders the same
 samples, bit for bit, in a browser, on Android, on iOS and on the desktop. One crate holds the
