@@ -1,6 +1,6 @@
 //! Discovery claims (the check half): who looked first, never ownership.
 //! `credentialSubject = {"@type":"BeatsDiscoveryClaim","v":1,"snapshotCID":…,"discoverer":did}`,
-//! issued by the discoverer, no expiry. (The storage service takes `bitwrap-chart-claim.v1`
+//! issued by the discoverer, no expiry. (The storage service takes `beatscript-chart-claim.v1`
 //! instead; see [crate::chart].)
 
 use crate::credential::{self, Credential, Verification};

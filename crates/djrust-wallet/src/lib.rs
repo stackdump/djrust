@@ -1,4 +1,4 @@
-//! djrust-wallet: the platform-neutral core of the bitwrap identity wallet.
+//! djrust-wallet: the platform-neutral core of the BeatScript identity wallet.
 //!
 //! - Identities are `did:pkh:eip155:1:<EIP-55 address>` (secp256k1). A user's profile host can
 //!   serve a did:web document for the same key ([key::did::web_document]).

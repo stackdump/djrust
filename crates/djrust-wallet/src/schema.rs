@@ -58,28 +58,28 @@ pub static BEATS_DISCOVERY_CLAIM_V1: SchemaDoc = schema!("beats-discovery-claim.
 /// Short allowlisted-ASCII post on a snapshot, signed.
 pub static BEATS_POST_V1: SchemaDoc = schema!("beats-post.v1");
 /// A whole DJ session at one moment (decks, mixer, vocoders). Unsigned data: it is signed by
-/// reference, under [BITWRAP_SNAPSHOT_SHARE_V1].
+/// reference, under [BEATSCRIPT_SNAPSHOT_SHARE_V1].
 pub static DJ_SNAPSHOT_V1: SchemaDoc = schema!("dj-snapshot.v1");
 /// A bearer invite code. Retired 2026-12-06: nothing in this crate signs or checks one any more
 /// (the `invites` module is gone); the schema stays registered, at its pinned CID, so invites
 /// already issued still parse and verify as credentials.
-pub static BITWRAP_INVITE_V1: SchemaDoc = schema!("bitwrap-invite.v1");
-/// An invite's acceptance. Retired 2026-12-06, as [BITWRAP_INVITE_V1].
-pub static BITWRAP_INVITE_ACCEPT_V1: SchemaDoc = schema!("bitwrap-invite-accept.v1");
+pub static BEATSCRIPT_INVITE_V1: SchemaDoc = schema!("beatscript-invite.v1");
+/// An invite's acceptance. Retired 2026-12-06, as [BEATSCRIPT_INVITE_V1].
+pub static BEATSCRIPT_INVITE_ACCEPT_V1: SchemaDoc = schema!("beatscript-invite-accept.v1");
 /// A member's pre-signed revocation of their own identity.
-pub static BITWRAP_REVOCATION_V1: SchemaDoc = schema!("bitwrap-revocation.v1");
+pub static BEATSCRIPT_REVOCATION_V1: SchemaDoc = schema!("beatscript-revocation.v1");
 /// "Charted by": the first member to find a deterministic track is credited with it.
-pub static BITWRAP_CHART_CLAIM_V1: SchemaDoc = schema!("bitwrap-chart-claim.v1");
+pub static BEATSCRIPT_CHART_CLAIM_V1: SchemaDoc = schema!("beatscript-chart-claim.v1");
 /// A djrust recorded session (`session.json` of a SessionBundle), published by a member.
-pub static BITWRAP_SESSION_V1: SchemaDoc = schema!("bitwrap-session.v1");
+pub static BEATSCRIPT_SESSION_V1: SchemaDoc = schema!("beatscript-session.v1");
 /// A signed reference to a whole-session snapshot (dj-snapshot.v1, unsigned) by its CID.
-pub static BITWRAP_SNAPSHOT_SHARE_V1: SchemaDoc = schema!("bitwrap-snapshot-share.v1");
+pub static BEATSCRIPT_SNAPSHOT_SHARE_V1: SchemaDoc = schema!("beatscript-snapshot-share.v1");
 
 pub fn all() -> [&'static SchemaDoc; 11] {
     [
         &BEATS_TRACK_V1, &BEATS_SNAPSHOT_V1, &BEATS_DISCOVERY_CLAIM_V1, &BEATS_POST_V1, &DJ_SNAPSHOT_V1,
-        &BITWRAP_INVITE_V1, &BITWRAP_INVITE_ACCEPT_V1, &BITWRAP_REVOCATION_V1, &BITWRAP_CHART_CLAIM_V1, &BITWRAP_SESSION_V1,
-        &BITWRAP_SNAPSHOT_SHARE_V1,
+        &BEATSCRIPT_INVITE_V1, &BEATSCRIPT_INVITE_ACCEPT_V1, &BEATSCRIPT_REVOCATION_V1, &BEATSCRIPT_CHART_CLAIM_V1, &BEATSCRIPT_SESSION_V1,
+        &BEATSCRIPT_SNAPSHOT_SHARE_V1,
     ]
 }
 

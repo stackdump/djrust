@@ -1,7 +1,7 @@
-//! "Charted by" (`bitwrap-chart-claim.v1`): credit, like naming a comet, for the first member to
+//! "Charted by" (`beatscript-chart-claim.v1`): credit, like naming a comet, for the first member to
 //! find a deterministic track. Never ownership: anyone can play, share and remix any track.
 //!
-//! `credentialSubject = {"@type":"BitwrapChartClaim","v":1,"id":"ipfs://<track CID>",
+//! `credentialSubject = {"@type":"BeatScriptChartClaim","v":1,"id":"ipfs://<track CID>",
 //! "chartedBy":did,"member":{"height","hash"},"render":{"engine","digest"}}`, issued by the
 //! charter, no expiry. `member` names an identity-log row at or after the one that sealed the
 //! charter's signup; `render` is the engine that rendered the track and the sha2-256 of its
@@ -34,7 +34,7 @@ pub fn data(track_cid: &str, charted_by: &str, member_height: u64, member_hash: 
         return Err(Error::invalid("engine must be name@version"));
     }
     Ok(json!({
-        "@type": "BitwrapChartClaim", "v": 1, "id": subject_id(track_cid), "chartedBy": charted_by,
+        "@type": "BeatScriptChartClaim", "v": 1, "id": subject_id(track_cid), "chartedBy": charted_by,
         "member": {"height": member_height, "hash": hex::encode0x(member_hash)},
         "render": {"engine": engine, "digest": hex::encode0x(render_digest)},
     }))
@@ -66,9 +66,9 @@ pub fn is_engine(s: &str) -> bool {
 /// Schema, signature, window, shape, chartedBy == issuer, no expiry, and `track_doc` is a
 /// valid CC0 beats snapshot whose CID the subject names.
 pub fn check(c: &Credential, track_doc: &Value, now: u64, skew: u64) -> Result<Claim, Failure> {
-    let v = credential::verify_as(c, &schema::BITWRAP_CHART_CLAIM_V1, now, skew)?;
+    let v = credential::verify_as(c, &schema::BEATSCRIPT_CHART_CLAIM_V1, now, skew)?;
     let bad = |d: &str| Failure::with(Reason::MalformedData, d);
-    let o = credential::subject_shape(c, "BitwrapChartClaim", &[&["@type", "chartedBy", "id", "member", "render", "v"]])?;
+    let o = credential::subject_shape(c, "BeatScriptChartClaim", &[&["@type", "chartedBy", "id", "member", "render", "v"]])?;
     let track = o["id"].as_str().and_then(cid_of).ok_or_else(|| bad("id"))?.to_string();
     if o["chartedBy"].as_str() != Some(v.signer_did.as_str()) {
         return Err(Failure::with(Reason::ClaimMismatch, "chartedBy is not the issuer"));

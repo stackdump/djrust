@@ -2,18 +2,18 @@
 //! Integrity proof. docs/STANDARDS.md maps every piece to its standard and lists the gaps.
 //!
 //! ```text
-//! {"@context":["https://www.w3.org/ns/credentials/v2","https://bitwrap.io/ns/credentials/v1"],
-//!  "type":["VerifiableCredential","BitwrapCredential"],
+//! {"@context":["https://www.w3.org/ns/credentials/v2","https://beatscript.app/ns/credentials/v1"],
+//!  "type":["VerifiableCredential","BeatScriptCredential"],
 //!  "issuer":"did:pkh:eip155:1:0x…",
 //!  "validFrom":"2026-11-11T10:00:00Z", "validUntil"?:"…",
-//!  "credentialSchema":{"id":"https://bitwrap.io/schema/<name>.schema.json","type":"JsonSchema"},
+//!  "credentialSchema":{"id":"https://beatscript.app/schema/<name>.schema.json","type":"JsonSchema"},
 //!  "credentialSubject":{…the statement, checked by that schema…},
-//!  "proof":{"type":"DataIntegrityProof","cryptosuite":"bitwrap-eip712-jcs-2026",
+//!  "proof":{"type":"DataIntegrityProof","cryptosuite":"beatscript-eip712-jcs-2026",
 //!           "created":"…","expires"?:"…","verificationMethod":"did:pkh:…#blockchainAccountId",
 //!           "proofPurpose":"assertionMethod","disclosureRoot":"0x…","proofValue":"z…"}}
 //! ```
 //!
-//! The cryptosuite `bitwrap-eip712-jcs-2026` is this crate's, not a W3C one. Its transformation
+//! The cryptosuite `beatscript-eip712-jcs-2026` is this crate's, not a W3C one. Its transformation
 //! and hashing are those of the W3C `ecdsa-jcs-2019` suite:
 //!
 //! - the proof configuration is the proof without `proofValue`, plus the document's `@context`;
@@ -22,7 +22,7 @@
 //!
 //! Only the signature differs. It is secp256k1 (the curve of the did:pkh / Ethereum identity),
 //! over the EIP-712 digest of `DataIntegrity(bytes32 proofConfig, bytes32 document)` in the
-//! domain `{name:"bitwrap.io", version:"1", chainId:1}`, so a browser wallet's
+//! domain `{name:"beatscript.app", version:"2", chainId:1}`, so a browser wallet's
 //! `eth_signTypedData_v4` produces the same signature as the app's own key. `proofValue` is
 //! the 65-byte r|s|v signature, multibase base58btc. The verification method is the issuer's
 //! did:pkh `#blockchainAccountId`: the signature recovers an address, and it must be the
@@ -44,21 +44,49 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const VC_CONTEXT: &str = "https://www.w3.org/ns/credentials/v2";
-/// The terms this crate adds (`BitwrapCredential`, `disclosureRoot`, the subject vocabularies):
-/// `schema/bitwrap-credentials.v1.context.jsonld`, to be served at this URL.
-pub const BITWRAP_CONTEXT: &str = "https://bitwrap.io/ns/credentials/v1";
-pub const CREDENTIAL_TYPE: &str = "BitwrapCredential";
+/// The terms this crate adds (`BeatScriptCredential`, `disclosureRoot`, the subject vocabularies):
+/// `schema/beatscript-credentials.v1.context.jsonld`, to be served at this URL.
+pub const CREDENTIALS_CONTEXT: &str = "https://beatscript.app/ns/credentials/v1";
+pub const CREDENTIAL_TYPE: &str = "BeatScriptCredential";
 pub const SCHEMA_TYPE: &str = "JsonSchema";
 pub const PROOF_TYPE: &str = "DataIntegrityProof";
-pub const CRYPTOSUITE: &str = "bitwrap-eip712-jcs-2026";
+pub const CRYPTOSUITE: &str = "beatscript-eip712-jcs-2026";
 pub const PROOF_PURPOSE: &str = "assertionMethod";
-pub const DOMAIN_NAME: &str = "bitwrap.io";
-pub const DOMAIN_VERSION: &str = "1";
+pub const DOMAIN_NAME: &str = "beatscript.app";
+/// "2": version "1" was the retired `bitwrap.io` domain. A different version as well as a
+/// different name, so no signature made under one can ever be read as made under the other.
+pub const DOMAIN_VERSION: &str = "2";
 pub const CHAIN_ID: u64 = 1;
 pub const PRIMARY_TYPE: &str = "DataIntegrity";
 
+/// The context, credential type and cryptosuite of credentials signed under the retired
+/// `bitwrap.io` domain (EIP-712 `{name:"bitwrap.io", version:"1", chainId:1}`). They do not
+/// verify any more, and nothing here accepts them: they are recognised only so the error says why.
+pub const RETIRED_CONTEXT: &str = "https://bitwrap.io/ns/credentials/v1";
+pub const RETIRED_CREDENTIAL_TYPE: &str = "BitwrapCredential";
+pub const RETIRED_CRYPTOSUITE: &str = "bitwrap-eip712-jcs-2026";
+pub const RETIRED_DISCLOSURE_TYPE: &str = "BitwrapDisclosure";
+/// What a credential, or a disclosure of one, signed under the retired domain fails with.
+pub const RETIRED_DOMAIN: &str = "signed under the retired bitwrap.io domain: credentials signed before the move to \
+beatscript.app no longer verify, and it has to be signed again";
+
+/// Whether `v` (a credential, a disclosure or a proof) names the retired domain's context,
+/// credential type or cryptosuite anywhere this crate looks for its own.
+fn retired(v: &Value) -> bool {
+    let has = |x: Option<&Value>, s: &str| match x {
+        Some(Value::String(t)) => t == s,
+        Some(Value::Array(a)) => a.iter().any(|t| t.as_str() == Some(s)),
+        _ => false,
+    };
+    has(v.get("@context"), RETIRED_CONTEXT)
+        || has(v.get("type"), RETIRED_CREDENTIAL_TYPE)
+        || has(v.get("type"), RETIRED_DISCLOSURE_TYPE)
+        || has(v.get("cryptosuite"), RETIRED_CRYPTOSUITE)
+        || v.get("proof").is_some_and(|p| has(p.get("cryptosuite"), RETIRED_CRYPTOSUITE))
+}
+
 fn contexts() -> Value {
-    json!([VC_CONTEXT, BITWRAP_CONTEXT])
+    json!([VC_CONTEXT, CREDENTIALS_CONTEXT])
 }
 
 fn sha256(v: &Value) -> Result<[u8; 32], Error> {
@@ -252,6 +280,9 @@ fn parse_proof_value(s: &str) -> Result<EthSignature, Error> {
 
 fn parse(v: &Value, signed: bool) -> Result<(Unsigned, Option<EthSignature>), Error> {
     let o = v.as_object().ok_or_else(|| Error::invalid("a credential is an object"))?;
+    if retired(v) {
+        return Err(Error::invalid(RETIRED_DOMAIN));
+    }
     if o.get("@context") != Some(&contexts()) {
         return Err(Error::invalid("unsupported @context"));
     }
@@ -469,7 +500,7 @@ pub struct Disclosure {
     pub fields: Vec<DisclosedField>,
 }
 
-pub const DISCLOSURE_TYPE: &str = "BitwrapDisclosure";
+pub const DISCLOSURE_TYPE: &str = "BeatScriptDisclosure";
 
 impl Disclosure {
     pub fn of(c: &Credential, sealed: &Sealed, pointers: &[&str]) -> Result<Self, Error> {
@@ -490,8 +521,11 @@ impl Disclosure {
     }
 
     pub fn from_json(v: &Value) -> Result<Self, Error> {
+        if retired(v) {
+            return Err(Error::invalid(RETIRED_DOMAIN));
+        }
         if v.get("type").and_then(Value::as_str) != Some(DISCLOSURE_TYPE) || v.get("@context") != Some(&contexts()) {
-            return Err(Error::invalid("not a BitwrapDisclosure"));
+            return Err(Error::invalid("not a BeatScriptDisclosure"));
         }
         let fields = v
             .get("disclosed")
@@ -511,6 +545,9 @@ pub fn verify_disclosure(d: &Disclosure, now: u64, skew: u64) -> Verification {
     let malformed = |m: &str| Failure::with(Reason::MalformedData, m);
     let p: &Map<String, Value> = d.proof.as_object().ok_or_else(|| malformed("proof"))?;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
+    if s("cryptosuite") == Some(RETIRED_CRYPTOSUITE) {
+        return Err(malformed(RETIRED_DOMAIN));
+    }
     if s("type") != Some(PROOF_TYPE) || s("cryptosuite") != Some(CRYPTOSUITE) || s("proofPurpose") != Some(PROOF_PURPOSE) {
         return Err(malformed("unsupported proof"));
     }

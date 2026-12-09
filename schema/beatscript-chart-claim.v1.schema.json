@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bitwrap.io/schema/bitwrap-chart-claim.v1.schema.json",
-  "title": "BitwrapChartClaim",
+  "$id": "https://beatscript.app/schema/beatscript-chart-claim.v1.schema.json",
+  "title": "BeatScriptChartClaim",
   "description": "\"I charted this track\" (shown as \"charted by\"): credit for the first find, like naming a comet. A track is fully determined by (genre, seed, structure); its CID is the CID of that beats-snapshot.v1 document. Attribution only: no ownership, the track stays CC0. A feature blob: it references the identity tree (the charting member's membership, by an identity-log row) but is never a leaf of it. Claims are batched into their own OZ Merkle roots in the claim log; the earliest included claim (smallest claim seq) wins.",
   "type": "object",
   "required": [
@@ -15,7 +15,7 @@
   "additionalProperties": false,
   "properties": {
     "@type": {
-      "const": "BitwrapChartClaim"
+      "const": "BeatScriptChartClaim"
     },
     "v": {
       "const": 1
@@ -79,17 +79,17 @@
   "x-credential": {
     "standard": "W3C Verifiable Credentials Data Model 2.0; this schema constrains credentialSubject",
     "credentialSchema": {
-      "id": "https://bitwrap.io/schema/bitwrap-chart-claim.v1.schema.json",
+      "id": "https://beatscript.app/schema/beatscript-chart-claim.v1.schema.json",
       "type": "JsonSchema"
     },
     "type": [
       "VerifiableCredential",
-      "BitwrapCredential"
+      "BeatScriptCredential"
     ],
     "issuer": "the charter's did:pkh",
     "proof": {
       "type": "DataIntegrityProof",
-      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "cryptosuite": "beatscript-eip712-jcs-2026",
       "proofPurpose": "assertionMethod"
     },
     "canonicalization": "RFC 8785 (JCS)",

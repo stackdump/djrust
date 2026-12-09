@@ -1,6 +1,6 @@
 # djrust-wallet
 
-**The bitwrap identity wallet core.** It gives a user a self-held identity and signs what they
+**The BeatScript identity wallet core.** It gives a user a self-held identity and signs what they
 share (a track, a whole DJ snapshot, a "charted by" claim) as a W3C Verifiable
 Credential that anyone can check offline. The same code runs in the browser (wasm), on Android
 and iOS (FFI), on the desktop and in the storage service, so every platform signs and verifies
@@ -12,7 +12,7 @@ the same bytes.
   the W3C `ecdsa-jcs-2019` suite (RFC 8785 JCS, SHA-256) and signed with secp256k1 over EIP-712,
   so a browser wallet can sign too. [docs/STANDARDS.md](docs/STANDARDS.md) maps every piece to
   its standard and lists the gaps, starting with this one: the cryptosuite
-  `bitwrap-eip712-jcs-2026` is not a W3C suite.
+  `beatscript-eip712-jcs-2026` is not a W3C suite.
 - **Statements:**
   - self-revocation (`revocation`);
   - charted-by claims (`chart`);

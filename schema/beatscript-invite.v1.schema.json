@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bitwrap.io/schema/bitwrap-invite.v1.schema.json",
-  "title": "BitwrapInvite",
+  "$id": "https://beatscript.app/schema/beatscript-invite.v1.schema.json",
+  "title": "BeatScriptInvite",
   "description": "A bearer invite code: a member (the issuer) vouches for whoever redeems it. It names no invitee; the redeemer countersigns it with their own identity, and the service accepts each code once. securedIn, when present, names the root-log row that sealed the inviter's own membership (its height = the row's seq, its hash = the row's hash), so a verifier can check the inviter was a member by then without trusting the code. The root identity's invites, and invites made before the inviter holds a membership proof, carry no securedIn.",
   "type": "object",
   "required": [
@@ -13,7 +13,7 @@
   "additionalProperties": false,
   "properties": {
     "@type": {
-      "const": "BitwrapInvite"
+      "const": "BeatScriptInvite"
     },
     "v": {
       "const": 1
@@ -59,17 +59,17 @@
   "x-credential": {
     "standard": "W3C Verifiable Credentials Data Model 2.0; this schema constrains credentialSubject",
     "credentialSchema": {
-      "id": "https://bitwrap.io/schema/bitwrap-invite.v1.schema.json",
+      "id": "https://beatscript.app/schema/beatscript-invite.v1.schema.json",
       "type": "JsonSchema"
     },
     "type": [
       "VerifiableCredential",
-      "BitwrapCredential"
+      "BeatScriptCredential"
     ],
     "issuer": "the inviter's did:pkh",
     "proof": {
       "type": "DataIntegrityProof",
-      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "cryptosuite": "beatscript-eip712-jcs-2026",
       "proofPurpose": "assertionMethod"
     },
     "canonicalization": "RFC 8785 (JCS)",

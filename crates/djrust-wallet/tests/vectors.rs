@@ -44,15 +44,15 @@ fn statements(v: &Value) -> Vec<(&'static str, &'static schema::SchemaDoc, Value
     let member = did_of("bitwrap-vector-2");
     let track = s(&v["snapshot"], "cid");
     vec![
-        ("revocation", &schema::BITWRAP_REVOCATION_V1, revocation::data(&member), "bitwrap-vector-2", 0),
+        ("revocation", &schema::BEATSCRIPT_REVOCATION_V1, revocation::data(&member), "bitwrap-vector-2", 0),
         (
             "chartClaim",
-            &schema::BITWRAP_CHART_CLAIM_V1,
+            &schema::BEATSCRIPT_CHART_CLAIM_V1,
             chart::data(track, &member, 3, &kh("identity-log-row-3"), "djrust@0.1.0", &kh("render")).unwrap(),
             "bitwrap-vector-2",
             0,
         ),
-        ("snapshotShare", &schema::BITWRAP_SNAPSHOT_SHARE_V1, snapshot_share::data(&cid::of_json(&v["djSnapshot"]).unwrap()).unwrap(), "bitwrap-vector-1", 0),
+        ("snapshotShare", &schema::BEATSCRIPT_SNAPSHOT_SHARE_V1, snapshot_share::data(&cid::of_json(&v["djSnapshot"]).unwrap()).unwrap(), "bitwrap-vector-1", 0),
         ("discoveryClaim", &schema::BEATS_DISCOVERY_CLAIM_V1, v["snapshot"]["claimData"].clone(), "bitwrap-vector-1", 0),
         ("post", &schema::BEATS_POST_V1, v["snapshot"]["postData"].clone(), "bitwrap-vector-1", NOW + 86_400),
     ]
@@ -269,7 +269,10 @@ fn schema_cids_and_ids_are_pinned() {
     for doc in schema::all() {
         assert_eq!(doc.cid(), pinned[doc.name].as_str().unwrap(), "{}", doc.name);
         assert_eq!(doc.id(), ids[doc.name].as_str().unwrap(), "{}", doc.name);
-        assert!(doc.id().starts_with("https://") && doc.id().contains("bitwrap.io/schema/"), "{}", doc.id());
+        // the wallet's own statements live on beatscript.app; the beats-* track formats and the
+        // DjSnapshot keep the host of the beats share format they were ported from
+        let home = if doc.name.starts_with("beatscript-") { "https://beatscript.app/schema/" } else { "https://beats.bitwrap.io/schema/" };
+        assert!(doc.id().starts_with(home), "{}", doc.id());
         assert!(doc.id().ends_with(&format!("/{}.schema.json", doc.name)), "{}", doc.id());
         assert_eq!(schema::by_cid(doc.cid()).unwrap().name, doc.name);
         assert_eq!(schema::by_id(doc.id()).unwrap().name, doc.name);
@@ -363,19 +366,19 @@ fn credentials_are_strict_and_tamper_evident() {
 fn credential_shape_follows_the_standards() {
     let v = vectors();
     let c = &v["statements"]["revocation"]["credential"];
-    assert_eq!(c["@context"], json!(["https://www.w3.org/ns/credentials/v2", "https://bitwrap.io/ns/credentials/v1"]));
-    assert_eq!(c["type"], json!(["VerifiableCredential", "BitwrapCredential"]));
-    assert_eq!(c["credentialSchema"], json!({"id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json", "type": "JsonSchema"}));
+    assert_eq!(c["@context"], json!(["https://www.w3.org/ns/credentials/v2", "https://beatscript.app/ns/credentials/v1"]));
+    assert_eq!(c["type"], json!(["VerifiableCredential", "BeatScriptCredential"]));
+    assert_eq!(c["credentialSchema"], json!({"id": "https://beatscript.app/schema/beatscript-revocation.v1.schema.json", "type": "JsonSchema"}));
     let p = &c["proof"];
     assert_eq!(p["type"], "DataIntegrityProof");
-    assert_eq!(p["cryptosuite"], "bitwrap-eip712-jcs-2026");
+    assert_eq!(p["cryptosuite"], "beatscript-eip712-jcs-2026");
     assert_eq!(p["proofPurpose"], "assertionMethod");
     assert_eq!(p["verificationMethod"], json!(format!("{}#blockchainAccountId", s(c, "issuer"))));
     assert!(s(p, "proofValue").starts_with('z'));
     assert_eq!(base58::decode(&s(p, "proofValue")[1..]).unwrap().len(), 65);
     assert_eq!(p["created"], c["validFrom"]);
     // the JSON-LD context names every term the credentials use
-    let ctx: Value = jcs::parse(include_str!("../../../schema/bitwrap-credentials.v1.context.jsonld")).unwrap();
+    let ctx: Value = jcs::parse(include_str!("../../../schema/beatscript-credentials.v1.context.jsonld")).unwrap();
     let terms = ctx["@context"].as_object().unwrap();
     for (_, st) in v["statements"].as_object().unwrap() {
         let subj = &st["credential"]["credentialSubject"];
@@ -385,7 +388,7 @@ fn credential_shape_follows_the_standards() {
             assert!(terms.contains_key(k.as_str()) || t == "DjSnapshot" || t == "BeatsShare", "{t}.{k}");
         }
     }
-    assert!(terms.contains_key("disclosureRoot") && terms.contains_key("BitwrapCredential"));
+    assert!(terms.contains_key("disclosureRoot") && terms.contains_key("BeatScriptCredential"));
 }
 
 #[test]
@@ -395,15 +398,15 @@ fn typed_data_json_is_what_an_external_wallet_signs() {
     let v = vectors();
     let e = &v["credentials"][0];
     let td = &e["typedData"];
-    assert_eq!(td["domain"], json!({"name": "bitwrap.io", "version": "1", "chainId": 1}));
+    assert_eq!(td["domain"], json!({"name": "beatscript.app", "version": "2", "chainId": 1}));
     assert_eq!(td["primaryType"], "DataIntegrity");
     // rebuild the digest from the JSON alone, as eth_signTypedData_v4 would
     let t = TypedData {
         types: BTreeMap::from([("DataIntegrity".into(), vec![Field::new("proofConfig", "bytes32"), Field::new("document", "bytes32")])]),
         primary_type: "DataIntegrity".into(),
         domain: BTreeMap::from([
-            ("name".into(), Val::Str("bitwrap.io".into())),
-            ("version".into(), Val::Str("1".into())),
+            ("name".into(), Val::Str("beatscript.app".into())),
+            ("version".into(), Val::Str("2".into())),
             ("chainId".into(), Val::Uint(1)),
         ]),
         message: BTreeMap::from([
@@ -463,11 +466,11 @@ fn statement_checks_refuse_the_wrong_thing() {
     assert_eq!(revocation::check(&get("chartClaim"), now, 300).unwrap_err().reason, Reason::WrongSchema);
     // a revocation of someone else
     let rev = revocation::data(&did_of("bitwrap-vector-1"));
-    let c = sign_with(&schema::BITWRAP_REVOCATION_V1, &rev, "bitwrap-vector-2", 0, b"x");
+    let c = sign_with(&schema::BEATSCRIPT_REVOCATION_V1, &rev, "bitwrap-vector-2", 0, b"x");
     assert_eq!(revocation::check(&c, now, 300).unwrap_err().reason, Reason::ClaimMismatch);
     // a revocation that expires
     let rev = revocation::data(&did_of("bitwrap-vector-2"));
-    let c = sign_with(&schema::BITWRAP_REVOCATION_V1, &rev, "bitwrap-vector-2", NOW + 100, b"x");
+    let c = sign_with(&schema::BEATSCRIPT_REVOCATION_V1, &rev, "bitwrap-vector-2", NOW + 100, b"x");
     assert_eq!(revocation::check(&c, now, 300).unwrap_err().reason, Reason::BadWindow);
     // a chart claim for another track document
     let other = snapshot::of("house", 1, "loop").unwrap();
@@ -475,7 +478,7 @@ fn statement_checks_refuse_the_wrong_thing() {
     // a chart claim credited to someone else
     let mut d = get("chartClaim").subject().clone();
     d["chartedBy"] = json!(did_of("bitwrap-vector-1"));
-    let c = sign_with(&schema::BITWRAP_CHART_CLAIM_V1, &d, "bitwrap-vector-2", 0, b"x");
+    let c = sign_with(&schema::BEATSCRIPT_CHART_CLAIM_V1, &d, "bitwrap-vector-2", 0, b"x");
     assert_eq!(chart::check(&c, &v["snapshot"]["doc"], now, 300).unwrap_err().reason, Reason::ClaimMismatch);
     // a snapshot share checked against another document, or against something not a DjSnapshot
     let share = get("snapshotShare");
@@ -656,4 +659,33 @@ fn commitment_and_root_log_vectors() {
     );
     assert_eq!(hex::encode0x(&d), s(r, "digest"));
     assert_eq!(key::sign(&d, &kh("bitwrap-vector-1")).unwrap().hex(), s(r, "signature"));
+}
+
+/// Credentials signed under the retired bitwrap.io domain do not verify, and say why. Renaming
+/// their context, type and cryptosuite to the new ones does not rescue them either: the signature
+/// was made in the old EIP-712 domain, so it recovers some other address.
+#[test]
+fn credentials_signed_under_the_retired_domain_do_not_verify() {
+    let f: Value = jcs::parse(include_str!("fixtures/retired-bitwrap.json")).unwrap();
+    let e = Credential::from_json(&f["credential"]).unwrap_err();
+    assert_eq!(e.to_string(), credential::RETIRED_DOMAIN);
+    assert!(e.to_string().starts_with("signed under the retired bitwrap.io domain"), "{e}");
+    let e = Disclosure::from_json(&f["disclosure"]).unwrap_err();
+    assert_eq!(e.to_string(), credential::RETIRED_DOMAIN);
+    // the disclosure's proof alone, put in a current envelope: still refused, by its cryptosuite
+    let mut d = f["disclosure"].clone();
+    d["@context"] = json!(["https://www.w3.org/ns/credentials/v2", credential::CREDENTIALS_CONTEXT]);
+    d["type"] = json!(credential::DISCLOSURE_TYPE);
+    let e = Disclosure::from_json(&d).unwrap_err();
+    assert_eq!(e.to_string(), credential::RETIRED_DOMAIN);
+    // relabelled as current: it parses, and its signature is no longer the issuer's
+    let text = serde_json::to_string(&f["credential"]).unwrap()
+        .replace(credential::RETIRED_CONTEXT, credential::CREDENTIALS_CONTEXT)
+        .replace(credential::RETIRED_CREDENTIAL_TYPE, credential::CREDENTIAL_TYPE)
+        .replace(credential::RETIRED_CRYPTOSUITE, credential::CRYPTOSUITE)
+        .replace("https://bitwrap.io/schema/bitwrap-", "https://beatscript.app/schema/beatscript-")
+        .replace("BitwrapRevocation", "BeatScriptRevocation");
+    let c = Credential::from_json(&jcs::parse(&text).unwrap()).unwrap();
+    let f = credential::verify(&c, NOW, 300).unwrap_err();
+    assert!(matches!(f.reason, Reason::IssuerMismatch | Reason::BadSignature), "{f:?}");
 }
