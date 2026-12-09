@@ -30,6 +30,12 @@ this crate; djrust is the engine it runs on.
 - **Controllers and gear.** MIDI controller decode and routing, surface and jog profiles, and MIDI
   gear models. The live MIDI port backends are not part of this crate.
 
+**Stems and generated takes.** djrust plays stems (a split recording on a sample deck, one layer per stem) but does not make
+them, and it does not generate audio. For how to make stems and ACE-Step takes on your own machine, with the licence of each
+tool checked, and how to play them in a BeatScript program, see the
+[Stems and ACE guide](https://github.com/stackdump/beatscript/blob/main/docs/STEMS-AND-ACE.md)
+([beatscript.app/docs/stems-and-ace](https://beatscript.app/docs/stems-and-ace)).
+
 The engine at the crate root has no I/O, no clock and no threads. With `--no-default-features`
 it builds as `no_std` + `alloc`, and it uses `libm`, so its floating point is the same on every
 target.
