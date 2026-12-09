@@ -1,0 +1,167 @@
+{
+  "about": "Signed under the retired bitwrap.io domain (EIP-712 {name: bitwrap.io, version: 1, chainId: 1}), copied from vectors/wallet.v1.json before the move to beatscript.app (djrust 8d7703a). None of these verifies any more.",
+  "credential": {
+    "@context": [
+      "https://www.w3.org/ns/credentials/v2",
+      "https://bitwrap.io/ns/credentials/v1"
+    ],
+    "credentialSchema": {
+      "id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json",
+      "type": "JsonSchema"
+    },
+    "credentialSubject": {
+      "@type": "BitwrapRevocation",
+      "id": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319",
+      "v": 1
+    },
+    "issuer": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319",
+    "proof": {
+      "created": "2026-09-21T14:13:20Z",
+      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "disclosureRoot": "0x9656e5153b6c058ac7a142b16f23938480ff1a09bd3379e35d9e2589a7c5d3f7",
+      "proofPurpose": "assertionMethod",
+      "proofValue": "zGoWN2jt14KohVcBf9Ttz14guS5gAnN6tWCeeW2Jg3QaHWiVjk52jqDV3gX7Xmexz5FKckX5VeRcxJozG9hEh22EbU",
+      "type": "DataIntegrityProof",
+      "verificationMethod": "did:pkh:eip155:1:0x60c46284dCc0362aD1bF578162f39E64D3c5A319#blockchainAccountId"
+    },
+    "type": [
+      "VerifiableCredential",
+      "BitwrapCredential"
+    ],
+    "validFrom": "2026-09-21T14:13:20Z"
+  },
+  "disclosure": {
+    "@context": [
+      "https://www.w3.org/ns/credentials/v2",
+      "https://bitwrap.io/ns/credentials/v1"
+    ],
+    "disclosed": [
+      {
+        "pointer": "/empty",
+        "proof": [
+          {
+            "left": false,
+            "sibling": "0xfe572c163dea6898cd6c0ffafbb1287ff3f8753d69e5ed1090b016ed0e753f4d"
+          },
+          {
+            "left": true,
+            "sibling": "0x72fb3878e7688d10989fd5d16102f730cc6949921e80ce4e622789637123cf41"
+          },
+          {
+            "left": false,
+            "sibling": "0x7851beebb9b62f235e35a6ec9e667be939a7eb589f738d0094d07aa991c5ecb9"
+          },
+          {
+            "left": false,
+            "sibling": "0x0157c5058df553eb7f0e77633b9d9ed98f769e394c53806166d5cb2748cdd5c0"
+          }
+        ],
+        "salt": "27d510311bde20e381ee4b4c161ab7ad",
+        "value": {}
+      },
+      {
+        "pointer": "/fx/master-vol",
+        "proof": [
+          {
+            "left": true,
+            "sibling": "0x58f71f03faa5d8f6a86d56d6bb3e0dedd22da223716c717c87d13ab5aedacca0"
+          },
+          {
+            "left": true,
+            "sibling": "0x72fb3878e7688d10989fd5d16102f730cc6949921e80ce4e622789637123cf41"
+          },
+          {
+            "left": false,
+            "sibling": "0x7851beebb9b62f235e35a6ec9e667be939a7eb589f738d0094d07aa991c5ecb9"
+          },
+          {
+            "left": false,
+            "sibling": "0x0157c5058df553eb7f0e77633b9d9ed98f769e394c53806166d5cb2748cdd5c0"
+          }
+        ],
+        "salt": "0e532b05ef3b919c36473fa327f8aa82",
+        "value": 100
+      },
+      {
+        "pointer": "/fx/reverb-wet",
+        "proof": [
+          {
+            "left": false,
+            "sibling": "0x5d611021e872353e5aa5585644f737e17b839cda25ec77f9774ce9621ed2725e"
+          },
+          {
+            "left": false,
+            "sibling": "0x4705dd438ac49aee62c8ccf6d2c32037abbd8021fd0a417fb2f73f07e1b1b738"
+          },
+          {
+            "left": true,
+            "sibling": "0x24d8d79fbe1241e222f8b2caaef40efe2fd2f75774d92411b359f6eca1ac4934"
+          },
+          {
+            "left": false,
+            "sibling": "0x0157c5058df553eb7f0e77633b9d9ed98f769e394c53806166d5cb2748cdd5c0"
+          }
+        ],
+        "salt": "72d13e40e44cf6ec1a49bf04159947d1",
+        "value": 40
+      },
+      {
+        "pointer": "/genre",
+        "proof": [
+          {
+            "left": true,
+            "sibling": "0x8f3e5cb49aaee099563568767ca445c9dc072e8efcb4a9c06ee1dfbb69bf48c6"
+          },
+          {
+            "left": false,
+            "sibling": "0x4705dd438ac49aee62c8ccf6d2c32037abbd8021fd0a417fb2f73f07e1b1b738"
+          },
+          {
+            "left": true,
+            "sibling": "0x24d8d79fbe1241e222f8b2caaef40efe2fd2f75774d92411b359f6eca1ac4934"
+          },
+          {
+            "left": false,
+            "sibling": "0x0157c5058df553eb7f0e77633b9d9ed98f769e394c53806166d5cb2748cdd5c0"
+          }
+        ],
+        "salt": "a3dac5fab23b3e99301a0a6e193bf0d1",
+        "value": "techno"
+      },
+      {
+        "pointer": "/tags/0",
+        "proof": [
+          {
+            "left": true,
+            "sibling": "0xf34c32e86926c26030d06eda49ce881806da337df5be5449b744740f63f4b641"
+          },
+          {
+            "left": true,
+            "sibling": "0x372f8ca10e1cf35e9b1183b92b355e318c866718d8e5614849e81df1a7b8d019"
+          },
+          {
+            "left": false,
+            "sibling": "0x39e0a13d251155c4e21ed6c1c91ee0d768fed3ba98a9241c9b031d9b1ebe9af2"
+          },
+          {
+            "left": true,
+            "sibling": "0xe8f2ee68a7d5cf5bb1112ae41f8d097f5adf73df26f822a13b44d0c04b1f30e3"
+          }
+        ],
+        "salt": "b211c60319b9ab313a95c9fd5f33e745",
+        "value": "a/b"
+      }
+    ],
+    "documentHash": "0xff36bcd0ce4346678cfe9cca59abe2d2615d02d32b92dc07c669646555509e19",
+    "proof": {
+      "created": "2026-09-21T14:13:20Z",
+      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "disclosureRoot": "0xc592fc04f28b50012d09f20fc7c81805241ad306b6a3eaa20e8a708b6833e42a",
+      "proofPurpose": "assertionMethod",
+      "proofValue": "zLmmDyxyUERqq1VrReDQFdHyasLY3rcL4CTD3cRJBoZswgWxrHipa7bLJN47HZR2bovQKwBsxTWCuUMPQKtyhm9sjG",
+      "type": "DataIntegrityProof",
+      "verificationMethod": "did:pkh:eip155:1:0xed30B250eE2a9C3F9742Ddd27dC52F4E92b7a8c9#blockchainAccountId"
+    },
+    "type": "BitwrapDisclosure"
+  }
+}

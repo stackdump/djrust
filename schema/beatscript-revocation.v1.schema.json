@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json",
-  "title": "BitwrapRevocation",
+  "$id": "https://beatscript.app/schema/beatscript-revocation.v1.schema.json",
+  "title": "BeatScriptRevocation",
   "description": "Pre-signed revocation of an identity: issued by the identity itself at creation, kept by the user (file, QR, print) and sent when the key is lost. It names no successor, so whoever holds it can only end the identity, never take it over. It takes effect at its place in the identity log (its seq), not at its validFrom.",
   "type": "object",
   "required": [
@@ -12,7 +12,7 @@
   "additionalProperties": false,
   "properties": {
     "@type": {
-      "const": "BitwrapRevocation"
+      "const": "BeatScriptRevocation"
     },
     "v": {
       "const": 1
@@ -32,17 +32,17 @@
   "x-credential": {
     "standard": "W3C Verifiable Credentials Data Model 2.0; this schema constrains credentialSubject",
     "credentialSchema": {
-      "id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json",
+      "id": "https://beatscript.app/schema/beatscript-revocation.v1.schema.json",
       "type": "JsonSchema"
     },
     "type": [
       "VerifiableCredential",
-      "BitwrapCredential"
+      "BeatScriptCredential"
     ],
     "issuer": "the revoked identity's own did:pkh",
     "proof": {
       "type": "DataIntegrityProof",
-      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "cryptosuite": "beatscript-eip712-jcs-2026",
       "proofPurpose": "assertionMethod"
     },
     "canonicalization": "RFC 8785 (JCS)",

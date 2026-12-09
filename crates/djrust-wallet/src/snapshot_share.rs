@@ -1,10 +1,10 @@
-//! A signed whole-session snapshot (`bitwrap-snapshot-share.v1`): "I share this mix". The
+//! A signed whole-session snapshot (`beatscript-snapshot-share.v1`): "I share this mix". The
 //! `DjSnapshot` document (`dj-snapshot.v1`) stays unsigned data, stored and served by its CID
-//! (cdn.bitwrap.io `/ipfs/<cid>/snapshot.json`). The credential names it by that CID and carries
+//! (the CDN's `/ipfs/<cid>/snapshot.json`). The credential names it by that CID and carries
 //! nothing else, so its size does not grow with the session: a busy mix with eight vocoders signs
 //! as small as an empty one.
 //!
-//! `credentialSubject = {"@type":"BitwrapSnapshotShare","v":1,"id":"ipfs://<DjSnapshot CID>"}`,
+//! `credentialSubject = {"@type":"BeatScriptSnapshotShare","v":1,"id":"ipfs://<DjSnapshot CID>"}`,
 //! issued by whoever shares it, with or without an expiry.
 
 use crate::chart::{cid_of, subject_id};
@@ -16,7 +16,7 @@ pub fn data(snapshot_cid: &str) -> Result<Value, Error> {
     if !cid::is_valid(snapshot_cid) {
         return Err(Error::invalid("snapshot is not a CID"));
     }
-    Ok(json!({"@type": "BitwrapSnapshotShare", "v": 1, "id": subject_id(snapshot_cid)}))
+    Ok(json!({"@type": "BeatScriptSnapshotShare", "v": 1, "id": subject_id(snapshot_cid)}))
 }
 
 /// What a valid share says, once [check] has passed.
@@ -49,8 +49,8 @@ pub fn snapshot_violation(doc: &Value) -> Option<String> {
 /// it is a `DjSnapshot` and hashes to the CID the share names; without it, the share alone,
 /// which is enough to know who shared which CID.
 pub fn check(c: &Credential, doc: Option<&Value>, now: u64, skew: u64) -> Result<Share, Failure> {
-    let verified = credential::verify_as(c, &schema::BITWRAP_SNAPSHOT_SHARE_V1, now, skew)?;
-    let o = credential::subject_shape(c, "BitwrapSnapshotShare", &[&["@type", "id", "v"]])?;
+    let verified = credential::verify_as(c, &schema::BEATSCRIPT_SNAPSHOT_SHARE_V1, now, skew)?;
+    let o = credential::subject_shape(c, "BeatScriptSnapshotShare", &[&["@type", "id", "v"]])?;
     let snapshot = o["id"].as_str().and_then(cid_of).ok_or_else(|| Failure::with(Reason::MalformedData, "id"))?.to_string();
     if let Some(doc) = doc {
         if let Some(why) = snapshot_violation(doc) {

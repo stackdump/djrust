@@ -12,7 +12,7 @@ from one. The last section lists the gaps.
 | data model | W3C Verifiable Credentials Data Model 2.0 (Recommendation) | follows it for the members used |
 | schema | W3C VC JSON Schema (`credentialSchema`, type `JsonSchema`) | partial: the schema constrains `credentialSubject`, not the whole credential |
 | proof container | W3C Data Integrity 1.0 (`DataIntegrityProof`) | follows it |
-| cryptosuite | `bitwrap-eip712-jcs-2026` | **not W3C**: this crate's own, described below |
+| cryptosuite | `beatscript-eip712-jcs-2026` | **not W3C**: this crate's own, described below |
 | canonicalization | RFC 8785 (JCS), as in the W3C `ecdsa-jcs-2019` suite | follows it |
 | signature | secp256k1 ECDSA, recoverable, over an EIP-712 digest | **community** (Ethereum), not a W3C suite |
 | verification method | `EcdsaSecp256k1RecoveryMethod2020` (W3C CCG), as did:pkh defines it | community |
@@ -51,15 +51,15 @@ Every signed statement is one VC Data Model 2.0 credential:
 
 ```json
 {
-  "@context": ["https://www.w3.org/ns/credentials/v2", "https://bitwrap.io/ns/credentials/v1"],
-  "type": ["VerifiableCredential", "BitwrapCredential"],
+  "@context": ["https://www.w3.org/ns/credentials/v2", "https://beatscript.app/ns/credentials/v1"],
+  "type": ["VerifiableCredential", "BeatScriptCredential"],
   "issuer": "did:pkh:eip155:1:0x…",
   "validFrom": "2026-11-11T10:00:00Z",
-  "credentialSchema": {"id": "https://bitwrap.io/schema/bitwrap-revocation.v1.schema.json", "type": "JsonSchema"},
-  "credentialSubject": {"@type": "BitwrapRevocation", "v": 1, "id": "did:pkh:…"},
+  "credentialSchema": {"id": "https://beatscript.app/schema/beatscript-revocation.v1.schema.json", "type": "JsonSchema"},
+  "credentialSubject": {"@type": "BeatScriptRevocation", "v": 1, "id": "did:pkh:…"},
   "proof": {
     "type": "DataIntegrityProof",
-    "cryptosuite": "bitwrap-eip712-jcs-2026",
+    "cryptosuite": "beatscript-eip712-jcs-2026",
     "created": "2026-11-11T10:00:00Z",
     "verificationMethod": "did:pkh:eip155:1:0x…#blockchainAccountId",
     "proofPurpose": "assertionMethod",
@@ -78,18 +78,26 @@ Every signed statement is one VC Data Model 2.0 credential:
 
 The statements and their schemas:
 
-| statement | schema `$id` (https://bitwrap.io/schema/…) | `credentialSubject` | issuer |
+| statement | schema `$id` (https://beatscript.app/schema/… for `beatscript-*`, https://beats.bitwrap.io/schema/… for `beats-*`) | `credentialSubject` | issuer |
 |---|---|---|---|
-| invite (retired 2026-12-06) | `bitwrap-invite.v1` | `BitwrapInvite`: `inviter`, `code`, `securedIn`? | the inviter |
-| invite accept (retired 2026-12-06) | `bitwrap-invite-accept.v1` | `BitwrapInviteAccept`: `invite` (CID of the invite credential), `inviter`, `member` | the member |
-| revocation | `bitwrap-revocation.v1` | `BitwrapRevocation`: `id` = the revoked DID | the revoked DID itself |
-| charted by | `bitwrap-chart-claim.v1` | `BitwrapChartClaim`: `id` = `ipfs://<track CID>`, `chartedBy`, `member`, `render` | the charter |
-| snapshot share | `bitwrap-snapshot-share.v1` | `BitwrapSnapshotShare`: `id` = `ipfs://<DjSnapshot CID>` | whoever shares it |
+| invite (retired 2026-12-06) | `beatscript-invite.v1` | `BeatScriptInvite`: `inviter`, `code`, `securedIn`? | the inviter |
+| invite accept (retired 2026-12-06) | `beatscript-invite-accept.v1` | `BeatScriptInviteAccept`: `invite` (CID of the invite credential), `inviter`, `member` | the member |
+| revocation | `beatscript-revocation.v1` | `BeatScriptRevocation`: `id` = the revoked DID | the revoked DID itself |
+| charted by | `beatscript-chart-claim.v1` | `BeatScriptChartClaim`: `id` = `ipfs://<track CID>`, `chartedBy`, `member`, `render` | the charter |
+| snapshot share | `beatscript-snapshot-share.v1` | `BeatScriptSnapshotShare`: `id` = `ipfs://<DjSnapshot CID>` | whoever shares it |
 | track share, discovery claim, post | `beats-track.v1`, `beats-discovery-claim.v1`, `beats-post.v1` (beats.bitwrap.io) | the payload | the signer |
 
 Invites and their accepts are retired (2026-12-06): this crate no longer builds or checks them and
-no app offers them. Their schema documents and JSON-LD terms stay published, at the same `$id`s and
-CIDs, so invites already issued still parse and verify as credentials.
+no app offers them. Their schema documents and JSON-LD terms stay registered, under their
+`beatscript-*` names.
+
+**The bitwrap.io domain is retired (2026-12-08).** Everything above moved from bitwrap.io to
+beatscript.app at once, as a clean break: the EIP-712 domain (`bitwrap.io` version 1 became
+`beatscript.app` version 2), the context (`https://bitwrap.io/ns/credentials/v1`), the credential
+type (`BitwrapCredential`), the cryptosuite (`bitwrap-eip712-jcs-2026`) and the six
+`bitwrap-*.v1` schemas. A credential or disclosure signed before the move does not verify; it is
+refused with `credential::RETIRED_DOMAIN` ("signed under the retired bitwrap.io domain ..."),
+and it has to be signed again. Nothing accepts the old domain as a fallback.
 
 A subject that is a CID-addressed document uses `ipfs://<cid>` as its `id`, so it is a URL as
 VC 2.0 requires.
@@ -99,10 +107,10 @@ Two documents are unsigned data by definition and are never a credential's subje
 by CID instead (a chart claim, a snapshot share), and the verifier fetches the document and
 checks it hashes to that CID. `credential::seal` refuses those two schemas, and `check_schema`
 refuses a credential that claims one. This keeps a session's size out of the credential: a share
-of a mix with eight vocoders is the same size as a share of an empty one. `schema/bitwrap-credentials.v1.context.jsonld` defines every term the statements
-use, and is to be served at `https://bitwrap.io/ns/credentials/v1`.
+of a mix with eight vocoders is the same size as a share of an empty one. `schema/beatscript-credentials.v1.context.jsonld` defines every term the statements
+use, and is to be served at `https://beatscript.app/ns/credentials/v1`.
 
-## The proof: `bitwrap-eip712-jcs-2026`
+## The proof: `beatscript-eip712-jcs-2026`
 
 This is the one place the wallet uses a suite of its own. The transformation and hashing are
 those of W3C `ecdsa-jcs-2019`. Only the signature step differs.
@@ -113,7 +121,8 @@ those of W3C `ecdsa-jcs-2019`. Only the signature step differs.
    - JCS it, then SHA-256: `proofConfig`.
 2. **Document:** the credential without `proof`, JCS, then SHA-256: `document`.
 3. **Digest:** the EIP-712 hash of `DataIntegrity(bytes32 proofConfig, bytes32 document)` in
-   the domain `{name: "bitwrap.io", version: "1", chainId: 1}`.
+   the domain `{name: "beatscript.app", version: "2", chainId: 1}`. (Version 1 was the retired
+   `bitwrap.io` domain; the version moved with the name so the two can never be confused.)
 4. **Signature:**
    - secp256k1 ECDSA over that digest: RFC 6979 deterministic, low-S (EIP-2), `v` = 27 or 28;
    - `proofValue` is `z` + base58btc of the 65 bytes `r | s | v`.
@@ -135,7 +144,7 @@ Steps 1 and 2 are exactly `ecdsa-jcs-2019`, so its hashing can be reused as is. 
 
 EIP-712 and `EcdsaSecp256k1RecoveryMethod2020` are community specifications: Ethereum's, and the
 W3C Credentials Community Group's. No W3C Recommendation defines a secp256k1 Data Integrity
-suite, so a generic VC verifier will not know `bitwrap-eip712-jcs-2026` unless it is taught it.
+suite, so a generic VC verifier will not know `beatscript-eip712-jcs-2026` unless it is taught it.
 The vectors file includes the typed data, both hashes and the digest of every credential, so
 another implementation can check each step.
 
@@ -147,7 +156,7 @@ the validity window without the document.
 
 At sealing, each leaf of `credentialSubject` (its RFC 6901 pointer, JCS value and a salt derived
 from a 32-byte holder secret) becomes a keccak Merkle leaf. The root is `proof.disclosureRoot`.
-A `BitwrapDisclosure` carries:
+A `BeatScriptDisclosure` carries:
 
 - the proof, `proofValue` included;
 - the document hash;
@@ -163,7 +172,7 @@ and those fields, and nothing else of the subject.
    - The W3C suites are `ecdsa-rdfc-2019`, `ecdsa-jcs-2019` and `ecdsa-sd-2023` (P-256, P-384),
      and `eddsa-rdfc-2022` / `eddsa-jcs-2022` (Ed25519).
    - Interoperability with generic verifiers needs one of three things:
-     - teaching them `bitwrap-eip712-jcs-2026`;
+     - teaching them `beatscript-eip712-jcs-2026`;
      - issuing a second proof (Data Integrity allows a proof set) with an Ed25519 or P-256 key
        the identity also controls, which needs a DID method that can publish that key (did:web
        below);
@@ -187,20 +196,20 @@ and those fields, and nothing else of the subject.
 6. **No JSON Schema validation in the core.** Each statement module checks its subject's exact
    shape in code. The schema documents are not executed.
 7. **The disclosure is not a Verifiable Presentation.**
-   - A `BitwrapDisclosure` is not signed by the holder, so it carries no holder binding,
+   - A `BeatScriptDisclosure` is not signed by the holder, so it carries no holder binding,
      challenge or domain.
    - The standard selective-disclosure routes are `ecdsa-sd-2023` (P-256, RDF canonicalization)
      and SD-JWT VC (IETF). Neither works with a recoverable secp256k1 did:pkh as is.
 8. **JSON-LD is not processed.** Verification is JCS-only; no context is fetched or expanded. The
-   bitwrap context is `@protected`, and `credentialSubject` members such as `v` are defined in it,
+   BeatScript context is `@protected`, and `credentialSubject` members such as `v` are defined in it,
    but RDF-based tools have not been run over it. The context is not served yet.
 9. **No credential status.**
-   - Revocation is a self-issued `BitwrapRevocation` that the storage service logs. It takes
+   - Revocation is a self-issued `BeatScriptRevocation` that the storage service logs. It takes
      effect at its position in the log, not at its `validFrom`.
    - It is not a `credentialStatus` entry (Bitstring Status List). Third parties learn of it from
      the service's log, not from the credential.
 10. **Content ids.**
-    - `ipfs://<cid>` names a dag-json CID that is served by bitwrap's CDN, not necessarily on IPFS.
+    - `ipfs://<cid>` names a dag-json CID that is served by the BeatScript CDN, not necessarily on IPFS.
     - CIDs and multibase are Multiformats (IETF drafts), not W3C.
 11. **Size.**
     - Every statement credential is about 900 to 1,200 bytes (vectors: `statements.*.bytes`),
@@ -209,6 +218,6 @@ and those fields, and nothing else of the subject.
       That is why a whole-session snapshot is shared by reference: embedded, a two-deck snapshot
       came to about 1,600 bytes.
     - A snapshot share proves who shared which CID, not that the document is still served: a
-      verifier needs the document from a host (cdn.bitwrap.io) or the sharer.
+      verifier needs the document from a host (the CDN) or the sharer.
 12. **Not reviewed.** This mapping is the author's reading of the specifications. No conformance
     suite has been run against it.

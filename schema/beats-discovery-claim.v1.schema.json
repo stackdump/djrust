@@ -42,12 +42,12 @@
     },
     "type": [
       "VerifiableCredential",
-      "BitwrapCredential"
+      "BeatScriptCredential"
     ],
     "issuer": "the discoverer's did:pkh",
     "proof": {
       "type": "DataIntegrityProof",
-      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "cryptosuite": "beatscript-eip712-jcs-2026",
       "proofPurpose": "assertionMethod"
     },
     "canonicalization": "RFC 8785 (JCS)",

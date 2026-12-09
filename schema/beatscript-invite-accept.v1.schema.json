@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://bitwrap.io/schema/bitwrap-invite-accept.v1.schema.json",
-  "title": "BitwrapInviteAccept",
-  "description": "The redeemer's half of a membership: the issuer (the new member) accepts one bearer invite (bitwrap-invite.v1), named by the CID of its credential. The pair (invite, accept) is a membership; a chain of pairs back to the root identity proves it. The service accepts each invite code once; until a service exists, an accept is a signed statement the member keeps and can send to the inviter.",
+  "$id": "https://beatscript.app/schema/beatscript-invite-accept.v1.schema.json",
+  "title": "BeatScriptInviteAccept",
+  "description": "The redeemer's half of a membership: the issuer (the new member) accepts one bearer invite (beatscript-invite.v1), named by the CID of its credential. The pair (invite, accept) is a membership; a chain of pairs back to the root identity proves it. The service accepts each invite code once; until a service exists, an accept is a signed statement the member keeps and can send to the inviter.",
   "type": "object",
   "required": [
     "@type",
@@ -14,7 +14,7 @@
   "additionalProperties": false,
   "properties": {
     "@type": {
-      "const": "BitwrapInviteAccept"
+      "const": "BeatScriptInviteAccept"
     },
     "v": {
       "const": 1
@@ -38,23 +38,23 @@
   "x-rules": [
     "credentialSubject.member == issuer",
     "credentialSubject.member != credentialSubject.inviter (no self-referral)",
-    "checked with its invite: credentialSubject.invite == CID(invite credential), the invite checks (bitwrap-invite.v1), credentialSubject.inviter == the invite's issuer",
+    "checked with its invite: credentialSubject.invite == CID(invite credential), the invite checks (beatscript-invite.v1), credentialSubject.inviter == the invite's issuer",
     "validUntil is absent"
   ],
   "x-credential": {
     "standard": "W3C Verifiable Credentials Data Model 2.0; this schema constrains credentialSubject",
     "credentialSchema": {
-      "id": "https://bitwrap.io/schema/bitwrap-invite-accept.v1.schema.json",
+      "id": "https://beatscript.app/schema/beatscript-invite-accept.v1.schema.json",
       "type": "JsonSchema"
     },
     "type": [
       "VerifiableCredential",
-      "BitwrapCredential"
+      "BeatScriptCredential"
     ],
     "issuer": "the member's did:pkh",
     "proof": {
       "type": "DataIntegrityProof",
-      "cryptosuite": "bitwrap-eip712-jcs-2026",
+      "cryptosuite": "beatscript-eip712-jcs-2026",
       "proofPurpose": "assertionMethod"
     },
     "canonicalization": "RFC 8785 (JCS)",
