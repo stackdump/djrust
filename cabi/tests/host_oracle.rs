@@ -49,6 +49,8 @@ impl Host {
         let mut cfg = EngineConfig::new(SR);
         cfg.history_beats = None;
         cfg.extended = false;
+        // The module has no master bus: compare against a neutral one.
+        cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         let (mut e, r) = host_engine(cfg, false, false);
         e.set_crossfader(0.0);
         let src = beats::source_of(doc).unwrap();

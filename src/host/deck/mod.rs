@@ -49,6 +49,7 @@ pub mod engage;
 pub mod fire;
 pub mod slot_fx;
 pub mod post_bus;
+pub mod master_bus;
 pub mod inserts;
 pub mod automix;
 pub mod bar_next;

@@ -101,6 +101,8 @@ pub enum Msg {
     Insert(super::inserts::InsertSlot, super::inserts::InsertMsg),
     /// A trick on a strip with no deck: an input strip or the master ([`super::slot_fx`]).
     SlotTrick(super::slot_fx::TrickSlot, super::tricks::TrickMsg),
+    /// The master bus: trim, glue compressor, loudness, limiter ([`super::master_bus`]).
+    MasterBus(crate::fx::master_bus::MasterBusSettings),
 }
 
 /// `Deck.trim`.
@@ -184,6 +186,10 @@ pub struct Renderer {
     /// Each input strip's tricks and the master's ([`super::slot_fx`]).
     input_tricks: Vec<super::tricks::TrickChain>,
     master_tricks: super::tricks::TrickChain,
+    /// The master bus, after the post chain and before the master level: trim, glue
+    /// compressor, loudness, limiter (the limiter on at -1 dBTP by default; docs/MASTER-BUS.md).
+    master_bus: crate::fx::master_bus::MasterBus,
+    master_bus_mirror: Arc<super::master_bus::MasterBusMirror>,
 }
 
 /// What each part of the mixer added to the master, block by block, after the master level:
@@ -312,6 +318,7 @@ impl Renderer {
             }
             Msg::Aux(m) => self.aux.apply(m, &mut self.strips),
             Msg::Post(p) => self.post.apply(p),
+            Msg::MasterBus(s) => self.master_bus.set(s),
             Msg::Insert(slot, m) => self.inserts.apply(slot, m),
             Msg::SlotTrick(slot, m) => match slot {
                 super::slot_fx::TrickSlot::Input(k) => {
@@ -653,6 +660,10 @@ impl Renderer {
             &mut out_r[..n],
         );
         self.post.process(&mut out_l[..n], &mut out_r[..n]);
+        // the master bus (trim, glue, loudness, limiter), still before the master level: the
+        // fader only ever turns its output down, so the limiter's ceiling holds after it
+        self.master_bus.process(&mut out_l[..n], &mut out_r[..n]);
+        self.master_bus_mirror.publish(&self.master_bus);
         let m = self.master as f32;
         for i in 0..n {
             out_l[i] *= m;
@@ -707,6 +718,13 @@ impl Renderer {
             _ => None,
         };
         v.finish(n, has_mod, carrier, self.crossfader);
+    }
+
+    /// The master bus itself (docs/MASTER-BUS.md), for an offline render's stems: its gain tap
+    /// ([`crate::fx::master_bus::MasterBus::set_tap`]) records the mix's gains and replays them on
+    /// a part's pass. Settings go through [`Engine::set_master_bus`], never here.
+    pub fn master_bus_mut(&mut self) -> &mut crate::fx::master_bus::MasterBus {
+        &mut self.master_bus
     }
 
     /// Keep each strip's share of the master from the next block on ([`Stems`]): for an offline
@@ -943,6 +961,10 @@ pub struct EngineConfig {
     pub strip_history: bool,
     #[cfg(feature = "sf2")]
     pub library: Option<Arc<crate::host::sampler::Library>>,
+    /// The master bus at the start ([`super::master_bus`]): the default has the limiter on at
+    /// -1 dBTP and every other stage at rest; `MasterBusSettings::bypass()` is the master as
+    /// it was before the bus.
+    pub master_bus: crate::fx::master_bus::MasterBusSettings,
 }
 
 impl EngineConfig {
@@ -958,6 +980,7 @@ impl EngineConfig {
             strip_history: false,
             #[cfg(feature = "sf2")]
             library: None,
+            master_bus: Default::default(),
         }
     }
 }
@@ -972,6 +995,9 @@ pub struct Engine {
     /// The live post chain: on / off and which chain (docs/POST.md).
     pub post: super::post_bus::PostState,
     pub post_mirror: Arc<super::post_bus::PostMirror>,
+    /// The master bus's settings (docs/MASTER-BUS.md), and what the render thread says of it.
+    pub master_bus: crate::fx::master_bus::MasterBusSettings,
+    pub master_bus_mirror: Arc<super::master_bus::MasterBusMirror>,
     #[cfg(feature = "sf2")]
     retire_samplers_rx: Consumer<crate::host::sampler::Sf2Sampler>,
     pub decks: Vec<MainDeck>,
@@ -1110,6 +1136,7 @@ pub fn engine(config: EngineConfig) -> (Engine, Renderer) {
     let (retire_post_tx, retire_post_rx) =
         RingBuffer::<Box<crate::fx::post::LivePost>>::new(16);
     let post_mirror = Arc::new(super::post_bus::PostMirror::default());
+    let master_bus_mirror = Arc::new(super::master_bus::MasterBusMirror::default());
     #[cfg(feature = "sf2")]
     let (retire_samplers_tx, retire_samplers_rx) =
         RingBuffer::<crate::host::sampler::Sf2Sampler>::new(RETIRE_CAPACITY);
@@ -1282,6 +1309,8 @@ pub fn engine(config: EngineConfig) -> (Engine, Renderer) {
         inserts: super::inserts::InsertRender::new(config.decks.len(), config.inputs.len()),
         input_tricks: (0..config.inputs.len()).map(|_| super::tricks::TrickChain::new(config.sample_rate)).collect(),
         master_tricks: super::tricks::TrickChain::new(config.sample_rate),
+        master_bus: crate::fx::master_bus::MasterBus::new(config.sample_rate, config.master_bus),
+        master_bus_mirror: master_bus_mirror.clone(),
     };
     let engine = Engine {
         sample_rate: config.sample_rate,
@@ -1291,6 +1320,8 @@ pub fn engine(config: EngineConfig) -> (Engine, Renderer) {
         retire_post_rx,
         post: Default::default(),
         post_mirror,
+        master_bus: config.master_bus,
+        master_bus_mirror,
         #[cfg(feature = "sf2")]
         retire_samplers_rx,
         decks,

@@ -10,6 +10,8 @@ const SR: f64 = 48_000.0;
 
 fn playing(cue_deck: bool) -> (djrust::host::deck::Engine, Renderer) {
     let mut c = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.extended = false;
     let (mut e, mut r) = engine(c);
     e.set_crossfader(0.0);

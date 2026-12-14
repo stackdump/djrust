@@ -13,6 +13,8 @@ const BLOCK: usize = 512;
 
 fn config(extended: bool) -> EngineConfig {
     let mut c = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.extended = extended;
     c
 }

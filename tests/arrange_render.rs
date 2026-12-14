@@ -89,6 +89,8 @@ fn arrangement(with_vocoder: bool) -> Arrangement {
         ));
         events.push(ev(16.0, live(r#"{"op":"vocoder","notes":["F2","A2","C3"]}"#)));
     }
+    // the master bus's limiter off: the levels below are compared as the deck makes them (docs/MASTER-BUS.md)
+    events.insert(0, ev(0.0, live(r#"{"op":"master_bus","limit":"off"}"#)));
     Arrangement::new(124.0, decks, events)
 }
 

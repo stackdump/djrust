@@ -153,6 +153,8 @@ fn run_case(case: &JsonValue) -> Got {
     let c = case.get("case").unwrap();
     let blocks = c.get("blocks").and_then(JsonValue::as_f64).unwrap() as usize;
     let mut cfg = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     cfg.decks = vec!["A".into()];
     let (mut e, mut r) = engine(cfg);
     e.set_crossfader(0.0);

@@ -128,6 +128,8 @@ struct Rig {
 impl Rig {
     fn new(b: Arc<SampleBuffer>) -> Rig {
         let mut c = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         c.decks = vec!["A".into()];
         let (mut e, r) = engine(c);
         e.set_crossfader(0.0);
@@ -443,6 +445,8 @@ fn a_master_fire_lands_on_the_next_four_beat_line_of_the_decks_grid() {
     assert_eq!(rig.e.sample_master_fire("A"), (0, 120.0));
     // a deck with no grid: at once, at 120
     let mut c = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.decks = vec!["A".into()];
     let (mut bare, _r) = engine(c);
     assert!(bare.load_sample_with("A", PreparedSample::with_grid(two_tones(), "no grid", None), false));
@@ -454,6 +458,8 @@ fn a_master_fire_lands_on_the_next_four_beat_line_of_the_decks_grid() {
 /// 2 beats) whose FX are `fx`; the clip's id.
 fn clip_rig(fx: &LoopFx) -> (Engine, Renderer, String) {
     let mut c = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.decks = vec!["A".into()];
     let (mut e, r) = engine(c);
     e.set_crossfader(0.0);

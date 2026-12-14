@@ -1,0 +1,98 @@
+# The master bus
+
+The last stages of the mix, in the engine's one render path (`host::deck::engine`), so the
+native host, the WASM build in the browser, the offline render (`host::deck::offline`, which
+djhost and `djctl btw render` drive) and the Android/iOS FFI all play the same samples:
+
+```text
+decks -> mix bus -> aux return -> master tricks -> master inserts -> post chain
+      -> MASTER BUS: trim -> glue compressor -> loudness -> true-peak limiter
+      -> master level -> meters, taps, output
+```
+
+The DSP is `fx::master_bus` (pure `libm`, allocation-free after `MasterBus::new`). The engine
+side is `host::deck::master_bus`.
+
+## Stages and defaults
+
+| stage | setting | range | default |
+|---|---|---|---|
+| trim | `trim` (dB) | -12 .. +12 | 0 (at rest) |
+| glue compressor | `comp` (amount) | 0 .. 1, `"on"` = 0.5, `"off"` = 0 | off |
+| loudness | `loudness` (LUFS target) | -30 .. -6, or `"off"` | **off** |
+| true-peak limiter | `limit` (dBTP ceiling) | -12 .. 0, or `"off"` | **on at -1 dBTP** |
+
+- **Trim** moves to each new value along a 20 ms line, so stepped values and ramps sent value
+  by value have no zipper noise. It lands on the exact value it was given.
+- **Glue compressor**: stereo-linked RMS detector (20 ms), 6 dB soft knee, ratio 1.5:1 to
+  2.5:1 (2:1 at 0.5), 30 ms attack, and an automatic release that uses the slower of two
+  envelopes (30/150 ms and 300 ms/1.5 s). It never takes off more than 1 + 3 x amount dB.
+  Make-up gain is 1.5 x amount dB.
+- **Loudness**: BS.1770 short-term loudness drives a slow gain toward the target. The gain
+  rises over 3 s and falls over 1 s, stays within ±18 dB, and holds through passages more than
+  20 LU under the target. Switched off, it glides back to unity over 0.5 s.
+- **Limiter**: the decks' lookahead true-peak limiter (`fx::limiter::PeakLimiter`). It uses
+  BS.1770 4x oversampled detection, is stereo-linked, and sits 0.05 dB under the ceiling. Its
+  lookahead delays the master by 84 frames (1.75 ms at 48 kHz) while it is on. Switching it
+  crossfades with the dry signal over 10 ms.
+
+The master level comes after the bus and can only turn the master down (it is clamped to at
+most 1), so the ceiling holds at the output.
+
+**Bypass is bit-transparent.** With every stage at rest (`MasterBusSettings::bypass()`), once
+the glides have settled the bus returns without touching a sample.
+
+## Control
+
+- Live op `master_bus` (`Engine::apply_live_op("master_bus", …)`, `Dj.live_op` in WASM, the control
+  socket): the keys `trim`, `comp`, `loudness` and `limit` change only what they name, and
+  `reset: true` restores the defaults first. It is traced into the action log and the
+  journal, so a replay or an offline render plays it. When an arrangement's start differs
+  from the default, the start carries it as one `master_bus` op, inside the snapshot's `post`
+  group.
+- `EngineConfig::master_bus` sets the starting value.
+- Meter: `Engine::master_bus_mirror.meter()` (atomics, published once per block),
+  `Engine::master_bus_json()`, and `Dj.master_bus()` in WASM. The meter gives the current
+  reduction of each stage, the limiter's deepest reduction, the frames it limited, and the
+  compressor's deepest and mean reduction.
+
+## Not on the bus
+
+- Stems (`Renderer::enable_stems`) are taken before the bus, as with the post chain: a stem
+  is a deck's own signal, without the master's dynamics.
+
+## Stems that add up to the limited master
+
+An offline render that makes one pass per part (with the other parts muted) can make the
+parts add up to the bussed master with the bus's gain tap, as with a deck limiter's
+`GainTap`. Reach the bus with `Renderer::master_bus_mut()`. In the full mix's pass,
+`set_tap(GainTap::Record)`: the bus queues the gain its trim, compressor and loudness stage
+gave each sample in `tap_gains`, and its limiter queues its own in `limiter_tap_gains()`.
+In each part's pass, `set_tap(GainTap::Replay)`, and feed both queues back in the same
+order: the bus applies the recorded gains instead of measuring the part. The host drains or
+feeds the queues between blocks. An empty queue in replay is a gain of 1.
+- Anything added to the output after the engine renders (a host's own voice summed in after
+  `render_block`) is not limited.
+- A beats.bitwrap.io share rendered with `host::beats::render_offline` (and `render_offline`
+  in the npm package) bypasses the bus. Its audio is a function of the share's CID and the
+  engine version, as beats.bitwrap.io plays it, so the bus does not change it.
+
+A setting made before the bus has run a frame starts settled, with no ramp or crossfade.
+So a host that wants the bus bypassed from the first sample sets it before rendering, and a
+program's first master lines apply from its first sample.
+
+## Tests
+
+`fx::master_bus` tests cover these properties:
+
+- the limiter never exceeds its ceiling on hot test signals (BS.1770 true peak, plus a 16x
+  windowed-sinc check on band-limited ones);
+- the loudness stage converges to within 1 LU;
+- the trim ramps without steps;
+- bypass is bit-transparent;
+- the compressor stays gentle;
+- block size does not change the output;
+- switching the limiter crossfades;
+- parts that replay the mix's gains add up to the master (to 1e-4).
+
+`host::deck::master_bus` tests that the live op sets the bus and replays it.

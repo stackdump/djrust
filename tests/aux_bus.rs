@@ -56,6 +56,8 @@ struct Live {
 impl Live {
     fn new(inputs: bool) -> Live {
         let mut config = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        config.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         if inputs {
             config.inputs = vec!["mic".into()];
         }

@@ -103,6 +103,8 @@ fn burst(kind: &str) -> Arc<SampleBuffer> {
 /// ReverbTests' engine: deck A alone, the strip at unity, the burst playing once.
 fn rig(wet: f64, size: f64, tone: f64, kind: &str) -> (Engine, Renderer) {
     let mut cfg = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     cfg.decks = vec!["A".into()];
     let (mut e, mut r) = engine(cfg);
     e.set_crossfader(0.0);
@@ -461,6 +463,8 @@ fn the_knobs_reach_the_unit() {
     use djrust::session::action::DeckAction;
     use djrust::host::deck::perform::{Applied, PerformCtx};
     let mut cfg = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     cfg.decks = vec!["A".into()];
     let (mut e, mut r) = engine(cfg);
     let set = |e: &mut Engine, deck: &str, name: &str, value: f64| {
@@ -515,6 +519,8 @@ fn the_loop_channel_has_a_reverb() {
     use djrust::TrackSpec;
     let tail = |wet: f64, volume: f64| -> f32 {
         let mut cfg = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         cfg.extended = false;
         let (mut e, mut r) = engine(cfg);
         e.set_crossfader(1.0); // A out of the mix: only L is heard
@@ -553,6 +559,8 @@ fn a_journal_restore_reaches_the_unit() {
     use djrust::journal::stores::JournalStoreState;
     let mk = || {
         let mut cfg = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        cfg.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         cfg.decks = vec!["A".into()];
         engine(cfg)
     };

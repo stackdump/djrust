@@ -27,6 +27,9 @@ this crate; djrust is the engine it runs on.
   real-time render thread fed through lock-free rings, loops and clips, Wander and auto-mix, the
   vocoder, input strips, a session journal and whole-session snapshots (`dj-snapshot.v1`, see
   `schema/`).
+- **Master bus.** After the mix: a rampable trim, a light glue compressor, a loudness stage
+  (off unless asked) and a true-peak limiter, on at -1 dBTP by default. The same code runs in
+  every build. See [docs/MASTER-BUS.md](docs/MASTER-BUS.md).
 - **Controllers and gear.** MIDI controller decode and routing, surface and jog profiles, and MIDI
   gear models. The live MIDI port backends are not part of this crate.
 

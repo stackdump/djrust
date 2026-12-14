@@ -87,7 +87,8 @@ pub fn capture(e: &Engine, title: Option<&str>) -> JsonValue {
     let setup = JsonObject::from_pairs([
         ("inputs", ops_json(e.input_setup_ops())),
         ("aux", ops_json(e.aux_setup_ops())),
-        ("post", ops_json(e.post_setup_ops())),
+        // (the master bus's ops ride in the post group: a snapshot of a default bus is as it was)
+        ("post", ops_json([e.post_setup_ops(), e.master_setup_ops()].concat())),
         ("vocoders", ops_json(e.vocoder_setup_ops())),
     ]);
     let mut o = JsonObject::from_pairs([

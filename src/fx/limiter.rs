@@ -141,6 +141,44 @@ impl PeakLimiter {
         }
     }
 
+    /// The limiter at another true-peak ceiling (dBTP), held [`Self::CEILING_MARGIN_DB`] under
+    /// it as at the default. The master bus's limiter ([`super::master_bus`]).
+    pub fn with_ceiling(sample_rate: f64, ceiling_db: f64) -> PeakLimiter {
+        let mut l = PeakLimiter::new(sample_rate);
+        l.set_ceiling_db(ceiling_db);
+        l
+    }
+
+    /// Move the ceiling (dBTP). Real-time safe: the gain the next samples need is worked out
+    /// against it, and the envelopes carry the change (a lower ceiling bites at once, a higher
+    /// one recovers over the release).
+    pub fn set_ceiling_db(&mut self, ceiling_db: f64) {
+        self.ceiling = pow(10.0, (ceiling_db - Self::CEILING_MARGIN_DB) / 20.0);
+    }
+
+    /// Back to silence, as made: the delay line, the detector's history, the window and the
+    /// envelopes. Real-time safe (nothing allocated or freed). The statistics are kept.
+    pub fn reset(&mut self) {
+        self.delay_l.fill(0.0);
+        self.delay_r.fill(0.0);
+        self.delay_pos = 0;
+        self.in_l.fill(0.0);
+        self.in_r.fill(0.0);
+        self.out_l.fill(0.0);
+        self.out_r.fill(0.0);
+        self.head = 0;
+        self.q_value.fill(1.0);
+        self.q_index.fill(0);
+        self.q_head = 0;
+        self.q_count = 0;
+        self.boxcar.fill(1.0);
+        self.box_pos = 0;
+        self.box_sum = self.window as f64;
+        self.fast = 1.0;
+        self.slow = 1.0;
+        self.block_gr_db = 0.0;
+    }
+
     /// `lookahead` in seconds: how late a net deck's audio is against its transport.
     pub fn latency_seconds(&self) -> f64 {
         self.lookahead as f64 / self.sample_rate
@@ -280,6 +318,11 @@ impl PeakLimiter {
         } else {
             -20.0 * log10(deepest)
         };
+    }
+
+    /// Samples it has turned down (a gain under 1) since the last `reset_statistics`.
+    pub fn limited_frames(&self) -> u64 {
+        self.histogram[1..].iter().sum()
     }
 
     /// Deepest gain reduction of the last block, dB (0 = not limiting).
