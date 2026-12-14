@@ -67,6 +67,7 @@ impl Engine {
         start.setup = self.input_setup_ops();
         start.setup.extend(self.aux_setup_ops());
         start.setup.extend(self.post_setup_ops());
+        start.setup.extend(self.master_setup_ops());
         start.setup.extend(self.vocoder_setup_ops());
         (decks, start)
     }

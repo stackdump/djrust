@@ -47,6 +47,8 @@ impl Rig {
     /// Deck A playing a techno track at full volume, crossfader on A.
     fn new() -> Rig {
         let mut c = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         c.extended = false;
         let (mut e, r) = engine(c);
         e.set_volume("A", 1.0);

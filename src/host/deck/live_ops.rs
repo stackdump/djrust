@@ -95,6 +95,7 @@ impl Engine {
             "input" => self.live_input(p),
             "aux" => self.live_aux(p),
             "post" => self.live_post(p),
+            "master_bus" => self.live_master(p),
             "keys" => self.live_keys(p),
             "cue" => self.live_cue(p),
             "nudge" => self.live_nudge(p),

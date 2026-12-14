@@ -367,6 +367,9 @@ pub fn render_offline(
 ) -> Result<Vec<f32>, String> {
     let source = source_of(text)?;
     let (mut e, mut r) = boot();
+    // a share renders as beats.bitwrap.io plays it: no master bus (docs/MASTER-BUS.md), so its audio stays a function of
+    // (share CID, engine version) as it was; set before the first frame, it is bypassed from the first sample
+    e.set_master_bus(crate::fx::master_bus::MasterBusSettings::bypass());
     let sr = e.sample_rate;
     let answer = load(&mut e, "A", source);
     if e.deck("A").is_none_or(|d| d.project.is_none()) {

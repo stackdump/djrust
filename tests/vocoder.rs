@@ -52,6 +52,8 @@ struct Rig {
 impl Rig {
     fn new() -> Rig {
         let mut c = EngineConfig::new(SR);
+        // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+        c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         c.extended = false;
         c.inputs = vec!["MIC".into(), "TD-3".into()];
         let (mut e, r) = engine(c);

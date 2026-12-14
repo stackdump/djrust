@@ -32,6 +32,8 @@ impl Rig {
     /// deck after its EQ).
     pub fn new() -> Rig {
         let mut c = EngineConfig::new(SR);
+        // a neutral master: the loop row is measured against it sample for sample, not through the master bus
+        c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         c.extended = false;
         let (mut e, r) = engine(c);
         e.set_crossfader(0.0);
@@ -51,6 +53,8 @@ impl Rig {
     /// `LoopRetuneTests`' rig runs.
     pub fn app_deck_a() -> Rig {
         let mut c = EngineConfig::new(SR);
+        // a neutral master: the loop row is measured against it sample for sample, not through the master bus
+        c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
         c.decks = vec!["A".into()];
         let (mut e, r) = engine(c);
         e.set_crossfader(0.0);

@@ -1,0 +1,1098 @@
+//! The master bus: the last stages of the mix, after the master's tricks, its insert chain and
+//! the post chain, before the master level (docs/MASTER-BUS.md):
+//!
+//! ```text
+//! trim (dB, ramped)  ->  glue compressor  ->  loudness (short-term LUFS leveler)  ->  true-peak limiter
+//! ```
+//!
+//! - **Trim**: a clean gain, -12 dB to +12 dB. Every new value is reached by a straight line
+//!   over [`TRIM_RAMP_SECONDS`] from wherever the gain is, so a stepped value or a ramp sent a
+//!   value at a time (the control lines' 16 ms passes) moves without zipper noise, and lands
+//!   exactly on the value it was given.
+//! - **Glue compressor** (`comp`, 0..1, 0 off): stereo-linked, an RMS detector (20 ms), a soft
+//!   knee (6 dB), a gentle ratio (1.5:1 at the lightest, 2:1 at 0.5, 2.5:1 at 1), a slow attack
+//!   (30 ms) and an automatic release (two envelopes: a fast one, 30 ms in and 150 ms out, for
+//!   a transient, and a slow one, 300 ms in and 1.5 s out, that builds under sustained
+//!   compression and holds the release back), never more than [`GlueComp::max_reduction_db`]
+//!   (2.5 dB at 0.5, 4 dB at 1). A little make-up gain (1.5 dB at 1) puts back part of it.
+//! - **Loudness** (a target in LUFS, off by default): BS.1770 short-term loudness drives a slow
+//!   gain toward the target, rising over 3 s and falling over 1 s, within ±18 dB, held through
+//!   breakdowns more than 20 LU under the target (the post chain's live leveler, without its
+//!   own limiter: the bus's limiter is after it).
+//! - **Limiter** (a ceiling in dBTP, **on at -1 dBTP by default**): the decks' lookahead
+//!   true-peak limiter ([`PeakLimiter`]: BS.1770 4x oversampled detection, stereo-linked) at
+//!   the ceiling. It delays the bus by its lookahead (1.75 ms at 48 kHz) while it is on.
+//!
+//! **Bypass is bit-transparent.** A stage at its resting value (trim 0 dB, comp 0, loudness
+//! off, limiter off) changes no sample once it has settled, and with every stage at rest the
+//! bus returns without touching the buffer. Switching a stage on or off never jumps: the trim
+//! and the make-up ramp, the compressor and the leveler glide back to unity before they stop,
+//! and the limiter crossfades with the dry signal over [`LIMIT_FADE_SECONDS`].
+//!
+//! Deterministic (pure `libm`, the same samples on every target) and real-time safe:
+//! everything is allocated in [`MasterBus::new`]; `process` and `set` allocate nothing.
+
+use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use libm::{exp, log10, pow};
+
+pub use super::limiter::GainTap;
+use super::limiter::PeakLimiter;
+use crate::json::{JsonObject, JsonValue};
+use crate::musicality::loudness::KWeighting;
+
+/// The limiter's default ceiling, dBTP.
+pub const DEFAULT_LIMIT_DBTP: f64 = -1.0;
+/// The trim's range, dB either way.
+pub const TRIM_MAX_DB: f64 = 12.0;
+/// The ceiling's range, dBTP.
+pub const LIMIT_RANGE_DBTP: (f64, f64) = (-12.0, 0.0);
+/// The loudness target's range, LUFS.
+pub const LOUDNESS_RANGE_LUFS: (f64, f64) = (-30.0, -6.0);
+/// `comp on`: the amount a bare switch gives.
+pub const COMP_ON: f64 = 0.5;
+/// How long the trim (and the compressor's make-up) take to reach a new value.
+pub const TRIM_RAMP_SECONDS: f64 = 0.02;
+/// How long the limiter crossfades with the dry signal when it is switched.
+pub const LIMIT_FADE_SECONDS: f64 = 0.01;
+/// Frames the bus works on at a time (its scratch buffers).
+const CHUNK: usize = 512;
+
+fn db_to_lin(db: f64) -> f64 {
+    pow(10.0, db / 20.0)
+}
+
+/// What the bus is set to. `Copy`: it crosses to the render thread by value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MasterBusSettings {
+    /// dB, -12..12 (0: unity).
+    pub trim_db: f64,
+    /// The glue compressor's amount, 0..1 (0: off).
+    pub comp: f64,
+    /// The loudness stage's target, LUFS (None: off).
+    pub loudness: Option<f64>,
+    /// The limiter's ceiling, dBTP (None: off).
+    pub limit: Option<f64>,
+}
+
+impl Default for MasterBusSettings {
+    /// The engine's default: trim 0, no compressor, no loudness stage, the limiter at -1 dBTP.
+    fn default() -> MasterBusSettings {
+        MasterBusSettings {
+            trim_db: 0.0,
+            comp: 0.0,
+            loudness: None,
+            limit: Some(DEFAULT_LIMIT_DBTP),
+        }
+    }
+}
+
+/// A value of a `limit` or `loudness` key: a number, or off (`"off"`, `false`, `null`).
+fn optional_db(v: &JsonValue, key: &str, range: (f64, f64)) -> Result<Option<f64>, String> {
+    match v {
+        JsonValue::Null | JsonValue::Bool(false) => Ok(None),
+        JsonValue::String(s) if s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("none") => Ok(None),
+        _ => {
+            let x = number(v).ok_or_else(|| alloc::format!("master_bus: `{key}` is a number or \"off\""))?;
+            if !(range.0..=range.1).contains(&x) {
+                return Err(alloc::format!("master_bus: `{key}` is {} to {}", range.0, range.1));
+            }
+            Ok(Some(x))
+        }
+    }
+}
+
+fn number(v: &JsonValue) -> Option<f64> {
+    match v {
+        JsonValue::Number(x) if x.is_finite() => Some(*x),
+        JsonValue::String(s) => s.trim().parse::<f64>().ok().filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
+impl MasterBusSettings {
+    /// Every stage at rest: the bus changes nothing.
+    pub fn bypass() -> MasterBusSettings {
+        MasterBusSettings {
+            trim_db: 0.0,
+            comp: 0.0,
+            loudness: None,
+            limit: None,
+        }
+    }
+
+    pub fn is_bypass(&self) -> bool {
+        *self == Self::bypass()
+    }
+
+    /// These settings with the keys of `p` changed (the `master_bus` live op's params): `trim`
+    /// (dB), `comp` (0..1, or `true` / `"on"` = [`COMP_ON`], `false` / `"off"` = 0), `loudness`
+    /// (LUFS or off), `limit` (dBTP or off), and `reset` (true: back to the default first).
+    /// Values out of range are refused, not clamped.
+    pub fn with_json(&self, p: &JsonValue) -> Result<MasterBusSettings, String> {
+        let mut s = if p.get("reset").and_then(JsonValue::as_bool) == Some(true) {
+            MasterBusSettings::default()
+        } else {
+            *self
+        };
+        let mut any = false;
+        if let Some(v) = p.get("trim").or_else(|| p.get("trim_db")) {
+            let x = number(v).ok_or("master_bus: `trim` is a number of dB")?;
+            if !(-TRIM_MAX_DB..=TRIM_MAX_DB).contains(&x) {
+                return Err(alloc::format!("master_bus: `trim` is -{TRIM_MAX_DB} to {TRIM_MAX_DB} dB"));
+            }
+            s.trim_db = x;
+            any = true;
+        }
+        if let Some(v) = p.get("comp") {
+            s.comp = match v {
+                JsonValue::Bool(true) => COMP_ON,
+                JsonValue::Bool(false) | JsonValue::Null => 0.0,
+                JsonValue::String(t) if t.eq_ignore_ascii_case("on") => COMP_ON,
+                JsonValue::String(t) if t.eq_ignore_ascii_case("off") => 0.0,
+                _ => {
+                    let x = number(v).ok_or("master_bus: `comp` is 0 to 1, \"on\" or \"off\"")?;
+                    if !(0.0..=1.0).contains(&x) {
+                        return Err("master_bus: `comp` is 0 to 1".into());
+                    }
+                    x
+                }
+            };
+            any = true;
+        }
+        if let Some(v) = p.get("loudness") {
+            s.loudness = optional_db(v, "loudness", LOUDNESS_RANGE_LUFS)?;
+            any = true;
+        }
+        if let Some(v) = p.get("limit") {
+            s.limit = optional_db(v, "limit", LIMIT_RANGE_DBTP)?;
+            any = true;
+        }
+        if !any && p.get("reset").is_none() {
+            return Err("master_bus: one of trim, comp, loudness, limit or reset".into());
+        }
+        Ok(s)
+    }
+
+    /// The settings as the live op's params (every key).
+    pub fn json(&self) -> JsonValue {
+        let opt = |x: Option<f64>| x.map_or(JsonValue::str("off"), JsonValue::Number);
+        JsonValue::Object(JsonObject::from_pairs([
+            ("trim", JsonValue::Number(self.trim_db)),
+            ("comp", JsonValue::Number(self.comp)),
+            ("loudness", opt(self.loudness)),
+            ("limit", opt(self.limit)),
+        ]))
+    }
+
+    /// The params that make these settings from the default: only the keys that differ
+    /// (None: they are the default).
+    pub fn delta_json(&self) -> Option<JsonValue> {
+        let d = MasterBusSettings::default();
+        let opt = |x: Option<f64>| x.map_or(JsonValue::str("off"), JsonValue::Number);
+        let mut o = JsonObject::new();
+        if self.trim_db != d.trim_db {
+            o.set("trim", JsonValue::Number(self.trim_db));
+        }
+        if self.comp != d.comp {
+            o.set("comp", JsonValue::Number(self.comp));
+        }
+        if self.loudness != d.loudness {
+            o.set("loudness", opt(self.loudness));
+        }
+        if self.limit != d.limit {
+            o.set("limit", opt(self.limit));
+        }
+        (!o.is_empty()).then_some(JsonValue::Object(o))
+    }
+
+    /// In words, as the action log says it: `master trim +2 dB, comp 0.5, loudness -14 LUFS,
+    /// limit -1 dBTP` (the stages at rest left out; `master bus off` when all are).
+    pub fn words(&self) -> alloc::string::String {
+        let mut parts: Vec<alloc::string::String> = Vec::new();
+        if self.trim_db != 0.0 {
+            parts.push(alloc::format!("trim {}{} dB", if self.trim_db > 0.0 { "+" } else { "" }, crate::json::js_number_string(self.trim_db)));
+        }
+        if self.comp > 0.0 {
+            parts.push(alloc::format!("comp {}", crate::json::js_number_string(self.comp)));
+        }
+        if let Some(l) = self.loudness {
+            parts.push(alloc::format!("loudness {} LUFS", crate::json::js_number_string(l)));
+        }
+        match self.limit {
+            Some(c) => parts.push(alloc::format!("limit {} dBTP", crate::json::js_number_string(c))),
+            None => parts.push(String::from("limit off")),
+        }
+        alloc::format!("master {}", parts.join(", "))
+    }
+}
+
+// ---- Trim ---------------------------------------------------------------------------------------
+
+/// A gain that reaches each new value in a straight line over a fixed time.
+#[derive(Clone, Debug)]
+struct Ramp {
+    gain: f64,
+    target: f64,
+    step: f64,
+    left: usize,
+    frames: usize,
+}
+
+impl Ramp {
+    fn new(sr: f64, seconds: f64) -> Ramp {
+        Ramp {
+            gain: 1.0,
+            target: 1.0,
+            step: 0.0,
+            left: 0,
+            frames: ((seconds * sr) as usize).max(1),
+        }
+    }
+
+    fn set(&mut self, target: f64) {
+        if target == self.target && (self.left > 0 || self.gain == target) {
+            return;
+        }
+        self.target = target;
+        self.left = self.frames;
+        self.step = (target - self.gain) / self.frames as f64;
+    }
+
+    /// At rest on unity.
+    fn unity(&self) -> bool {
+        self.left == 0 && self.gain == 1.0
+    }
+
+    #[inline]
+    fn next(&mut self) -> f64 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.gain = if self.left == 0 { self.target } else { self.gain + self.step };
+        }
+        self.gain
+    }
+}
+
+// ---- Glue compressor ----------------------------------------------------------------------------
+
+/// The glue compressor ([module docs](self)).
+#[derive(Clone, Debug)]
+pub struct GlueComp {
+    amount: f64,
+    ms: f64,
+    det: f64,
+    fast: f64,
+    slow: f64,
+    fast_attack: f64,
+    fast_release: f64,
+    slow_attack: f64,
+    slow_release: f64,
+    makeup: Ramp,
+    /// The reduction applied at the last sample, dB (≥ 0).
+    pub gr_db: f64,
+}
+
+impl GlueComp {
+    pub const KNEE_DB: f64 = 6.0;
+    pub const DETECTOR_SECONDS: f64 = 0.02;
+    pub const FAST_ATTACK_SECONDS: f64 = 0.03;
+    pub const FAST_RELEASE_SECONDS: f64 = 0.15;
+    pub const SLOW_ATTACK_SECONDS: f64 = 0.3;
+    pub const SLOW_RELEASE_SECONDS: f64 = 1.5;
+    /// Switched off, a reduction under this (dB) is none: the stage stops.
+    pub const REST_DB: f64 = 0.005;
+
+    pub fn new(sr: f64) -> GlueComp {
+        let c = |s: f64| 1.0 - exp(-1.0 / (s * sr));
+        GlueComp {
+            amount: 0.0,
+            ms: 0.0,
+            det: c(Self::DETECTOR_SECONDS),
+            fast: 0.0,
+            slow: 0.0,
+            fast_attack: c(Self::FAST_ATTACK_SECONDS),
+            fast_release: c(Self::FAST_RELEASE_SECONDS),
+            slow_attack: c(Self::SLOW_ATTACK_SECONDS),
+            slow_release: c(Self::SLOW_RELEASE_SECONDS),
+            makeup: Ramp::new(sr, TRIM_RAMP_SECONDS),
+            gr_db: 0.0,
+        }
+    }
+
+    /// The threshold at `amount`, dBFS RMS.
+    pub fn threshold_db(amount: f64) -> f64 {
+        -8.0 - 12.0 * amount
+    }
+
+    pub fn ratio(amount: f64) -> f64 {
+        1.5 + amount
+    }
+
+    /// The most it ever turns the bus down at `amount`, dB.
+    pub fn max_reduction_db(amount: f64) -> f64 {
+        1.0 + 3.0 * amount
+    }
+
+    pub fn makeup_db(amount: f64) -> f64 {
+        1.5 * amount
+    }
+
+    /// The reduction the static curve asks for at `level_db` (RMS), dB.
+    pub fn curve_db(amount: f64, level_db: f64) -> f64 {
+        if amount <= 0.0 {
+            return 0.0;
+        }
+        let over = level_db - Self::threshold_db(amount);
+        let k = Self::KNEE_DB;
+        let slope = 1.0 - 1.0 / Self::ratio(amount);
+        let gr = if over <= -k / 2.0 {
+            0.0
+        } else if over >= k / 2.0 {
+            over * slope
+        } else {
+            let t = over + k / 2.0;
+            slope * t * t / (2.0 * k)
+        };
+        gr.min(Self::max_reduction_db(amount))
+    }
+
+    fn set(&mut self, amount: f64) {
+        self.amount = amount;
+        self.makeup.set(db_to_lin(Self::makeup_db(amount)));
+    }
+
+    /// Off and settled: it would change no sample.
+    fn idle(&self) -> bool {
+        self.amount <= 0.0 && self.fast == 0.0 && self.slow == 0.0 && self.makeup.unity()
+    }
+
+    #[inline]
+    /// Compress `l`/`r` in place; each sample's gain is multiplied into `gains` too.
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], gains: &mut [f64]) {
+        for i in 0..l.len() {
+            let (a, b) = (l[i] as f64, r[i] as f64);
+            self.ms += self.det * (0.5 * (a * a + b * b) - self.ms);
+            let want = if self.amount > 0.0 {
+                Self::curve_db(self.amount, 10.0 * log10(self.ms + 1e-20))
+            } else {
+                0.0
+            };
+            self.fast += (want - self.fast) * if want > self.fast { self.fast_attack } else { self.fast_release };
+            self.slow += (want - self.slow) * if want > self.slow { self.slow_attack } else { self.slow_release };
+            if self.amount <= 0.0 {
+                // off: let the envelopes reach zero exactly, so the stage can stop
+                if self.fast < Self::REST_DB {
+                    self.fast = 0.0;
+                }
+                if self.slow < Self::REST_DB {
+                    self.slow = 0.0;
+                }
+            }
+            let gr = self.fast.max(self.slow);
+            self.gr_db = gr;
+            let mk = self.makeup.next();
+            let g = if gr == 0.0 { mk } else { mk * db_to_lin(-gr) };
+            if g != 1.0 {
+                l[i] = (a * g) as f32;
+                r[i] = (b * g) as f32;
+                gains[i] *= g;
+            }
+        }
+    }
+}
+
+// ---- Loudness -------------------------------------------------------------------------------------
+
+/// The live loudness stage: [`crate::fx::post::dsp::Leveler`]'s gain, without its limiter.
+#[derive(Clone, Debug)]
+pub struct LoudnessStage {
+    target: Option<f64>,
+    kw: [KWeighting; 2],
+    block: usize,
+    acc: f64,
+    count: usize,
+    ring: [f64; 30],
+    ring_at: usize,
+    filled: usize,
+    desired_db: f64,
+    /// The gain now, dB.
+    pub gain_db: f64,
+    /// What it hears (its input), short-term LUFS.
+    pub short_term_lufs: f64,
+    up: f64,
+    down: f64,
+    off: f64,
+}
+
+impl LoudnessStage {
+    pub const UP_SECONDS: f64 = 3.0;
+    pub const DOWN_SECONDS: f64 = 1.0;
+    pub const MAX_DB: f64 = 18.0;
+    pub const GATE_LU: f64 = 20.0;
+    /// Switched off, the gain glides back to unity over this.
+    pub const OFF_SECONDS: f64 = 0.5;
+    /// Switched off, a gain under this (dB) is unity: the stage stops.
+    pub const REST_DB: f64 = 0.005;
+
+    pub fn new(sr: f64) -> LoudnessStage {
+        let c = |s: f64| 1.0 - exp(-1.0 / (s * sr));
+        LoudnessStage {
+            target: None,
+            kw: [KWeighting::new(sr), KWeighting::new(sr)],
+            block: ((sr / 10.0) as usize).max(1),
+            acc: 0.0,
+            count: 0,
+            ring: [0.0; 30],
+            ring_at: 0,
+            filled: 0,
+            desired_db: 0.0,
+            gain_db: 0.0,
+            short_term_lufs: -200.0,
+            up: c(Self::UP_SECONDS),
+            down: c(Self::DOWN_SECONDS),
+            off: c(Self::OFF_SECONDS),
+        }
+    }
+
+    fn set(&mut self, target: Option<f64>) {
+        if target.is_some() && self.target.is_none() && self.gain_db == 0.0 {
+            // a fresh start: measure from now
+            self.ring = [0.0; 30];
+            self.filled = 0;
+            self.acc = 0.0;
+            self.count = 0;
+        }
+        self.target = target;
+        if target.is_none() {
+            self.desired_db = 0.0;
+        }
+    }
+
+    fn idle(&self) -> bool {
+        self.target.is_none() && self.gain_db == 0.0
+    }
+
+    #[inline]
+    /// Level `l`/`r` in place; each sample's gain is multiplied into `gains` too.
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], gains: &mut [f64]) {
+        for i in 0..l.len() {
+            let a = self.kw[0].process(l[i] as f64);
+            let b = self.kw[1].process(r[i] as f64);
+            self.acc += a * a + b * b;
+            self.count += 1;
+            if self.count == self.block {
+                self.ring[self.ring_at] = self.acc / self.block as f64;
+                self.ring_at = (self.ring_at + 1) % self.ring.len();
+                self.filled = (self.filled + 1).min(self.ring.len());
+                self.acc = 0.0;
+                self.count = 0;
+                let ms: f64 = self.ring.iter().take(self.filled).sum::<f64>() / self.filled as f64;
+                let st = -0.691 + 10.0 * log10(ms.max(1e-30));
+                self.short_term_lufs = st;
+                if let Some(t) = self.target {
+                    if st > -70.0 && st > t - Self::GATE_LU {
+                        self.desired_db = (t - st).clamp(-Self::MAX_DB, Self::MAX_DB);
+                    }
+                }
+            }
+            let k = if self.target.is_none() {
+                self.off
+            } else if self.desired_db > self.gain_db {
+                self.up
+            } else {
+                self.down
+            };
+            self.gain_db += k * (self.desired_db - self.gain_db);
+            if self.target.is_none() && self.gain_db.abs() < Self::REST_DB {
+                self.gain_db = 0.0;
+            }
+            if self.gain_db != 0.0 {
+                let g = db_to_lin(self.gain_db);
+                l[i] = (l[i] as f64 * g) as f32;
+                r[i] = (r[i] as f64 * g) as f32;
+                gains[i] *= g;
+            }
+        }
+    }
+}
+
+// ---- The bus --------------------------------------------------------------------------------------
+
+/// What the bus reports (the render thread's figures; the engine mirrors them in atomics).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MasterBusMeter {
+    /// The trim's gain now, dB.
+    pub trim_db: f64,
+    /// The compressor's reduction now, dB (≥ 0).
+    pub comp_db: f64,
+    /// The loudness stage's gain now, dB, and what it hears (LUFS, -200: nothing).
+    pub loudness_gain_db: f64,
+    pub short_term_lufs: f64,
+    /// The limiter's deepest reduction in the last block, dB (≥ 0).
+    pub limiter_db: f64,
+    /// Since [`MasterBus::reset_statistics`]: the deepest the limiter went (dB), how many frames
+    /// it turned down and how many it saw; the deepest and the mean compressor reduction (dB,
+    /// the mean over the frames it was on).
+    pub limiter_max_db: f64,
+    pub limited_frames: u64,
+    pub frames: u64,
+    pub comp_max_db: f64,
+    pub comp_mean_db: f64,
+}
+
+/// The master bus ([module docs](self)).
+pub struct MasterBus {
+    pub sample_rate: f64,
+    /// For stems, as the decks' limiters ([`GainTap`]): `Record` keeps the gain the trim, the
+    /// compressor and the loudness stage gave each sample in `tap_gains` (and the limiter its own,
+    /// in [`MasterBus::limiter_tap_gains`]); `Replay` applies both queues instead of measuring.
+    /// A part rendered replaying the mix's gains comes out as it sat in the mixed master, and the
+    /// parts add up to it. Set with [`MasterBus::set_tap`]; the host drains or feeds the queues
+    /// between blocks. Off by default.
+    tap: GainTap,
+    pub tap_gains: VecDeque<f32>,
+    /// One chunk's gains before the limiter.
+    pre: Vec<f64>,
+    settings: MasterBusSettings,
+    trim: Ramp,
+    comp: GlueComp,
+    loudness: LoudnessStage,
+    limiter: PeakLimiter,
+    /// The limiter's share of the output, 0 (dry) .. 1 (limited), and where it is going.
+    lim_mix: f32,
+    lim_on: bool,
+    lim_step: f32,
+    /// The limiter is cold (fully off since it last ran): reset it before it runs again.
+    lim_cold: bool,
+    dry_l: Vec<f32>,
+    dry_r: Vec<f32>,
+    limiter_db: f64,
+    limiter_max_db: f64,
+    limited_frames: u64,
+    frames: u64,
+    comp_max_db: f64,
+    comp_sum: f64,
+    comp_frames: u64,
+    limited_seen: u64,
+    /// It has run a frame: settings ramp from here on.
+    started: bool,
+}
+
+impl MasterBus {
+    /// The bus at `settings`, already settled there (no ramp from unity at the start).
+    pub fn new(sample_rate: f64, settings: MasterBusSettings) -> MasterBus {
+        let mut b = MasterBus {
+            sample_rate,
+            tap: GainTap::Off,
+            tap_gains: VecDeque::new(),
+            pre: vec![1.0; CHUNK],
+            settings: MasterBusSettings::bypass(),
+            trim: Ramp::new(sample_rate, TRIM_RAMP_SECONDS),
+            comp: GlueComp::new(sample_rate),
+            loudness: LoudnessStage::new(sample_rate),
+            limiter: PeakLimiter::with_ceiling(sample_rate, DEFAULT_LIMIT_DBTP),
+            lim_mix: 0.0,
+            lim_on: false,
+            lim_step: (1.0 / (LIMIT_FADE_SECONDS * sample_rate)).min(1.0) as f32,
+            lim_cold: true,
+            dry_l: vec![0.0; CHUNK],
+            dry_r: vec![0.0; CHUNK],
+            limiter_db: 0.0,
+            limiter_max_db: 0.0,
+            limited_frames: 0,
+            frames: 0,
+            comp_max_db: 0.0,
+            comp_sum: 0.0,
+            comp_frames: 0,
+            limited_seen: 0,
+            started: false,
+        };
+        // settled: no ramps from where `bypass` left them (`set` settles before the first frame)
+        b.set(settings);
+        b
+    }
+
+    pub fn settings(&self) -> MasterBusSettings {
+        self.settings
+    }
+
+    /// New settings. Real-time safe.
+    pub fn set(&mut self, s: MasterBusSettings) {
+        self.settings = s;
+        self.trim.set(db_to_lin(s.trim_db.clamp(-TRIM_MAX_DB, TRIM_MAX_DB)));
+        self.comp.set(s.comp.clamp(0.0, 1.0));
+        self.loudness.set(s.loudness);
+        match s.limit {
+            Some(c) => {
+                self.limiter.set_ceiling_db(c);
+                self.lim_on = true;
+            }
+            None => self.lim_on = false,
+        }
+        if !self.started {
+            // before the first frame there is nothing to ramp from: a host's setup (a render that wants the
+            // bus bypassed, a program's first master lines) starts settled, as `new` does
+            self.settle();
+        }
+    }
+
+    /// Every ramp at its target, the limiter fully in or out.
+    fn settle(&mut self) {
+        self.trim.gain = self.trim.target;
+        self.trim.left = 0;
+        self.comp.makeup.gain = self.comp.makeup.target;
+        self.comp.makeup.left = 0;
+        self.lim_mix = if self.lim_on { 1.0 } else { 0.0 };
+    }
+
+    /// Samples the bus delays the audio by now (the limiter's lookahead while it is on).
+    pub fn latency(&self) -> usize {
+        if self.lim_on || self.lim_mix > 0.0 {
+            self.limiter.lookahead
+        } else {
+            0
+        }
+    }
+
+    /// Nothing to do: every stage at rest and settled.
+    pub fn idle(&self) -> bool {
+        self.trim.unity() && self.comp.idle() && self.loudness.idle() && !self.lim_on && self.lim_mix == 0.0
+    }
+
+    /// Record or replay the bus's gains for stems ([`MasterBus::tap_gains`]).
+    pub fn set_tap(&mut self, tap: GainTap) {
+        self.tap = tap;
+        self.limiter.tap = tap;
+    }
+
+    /// The limiter's gain queue (with [`MasterBus::set_tap`]).
+    pub fn limiter_tap_gains(&mut self) -> &mut VecDeque<f32> {
+        &mut self.limiter.tap_gains
+    }
+
+    /// Run the bus over a block in place. Real-time safe.
+    pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len().min(r.len());
+        self.frames += n as u64;
+        self.started |= n > 0;
+        let replay = self.tap == GainTap::Replay;
+        if !replay && self.idle() {
+            self.limiter_db = 0.0;
+            self.comp.gr_db = 0.0;
+            // (as a replaying pass, which runs `limit` here, leaves it: the limiter is cold)
+            self.lim_cold = true;
+            if self.tap == GainTap::Record {
+                self.tap_gains.extend(core::iter::repeat(1.0f32).take(n));
+            }
+            return;
+        }
+        let mut at = 0;
+        let mut deepest = 0.0f64;
+        while at < n {
+            let m = (n - at).min(CHUNK);
+            let (bl, br) = (&mut l[at..at + m], &mut r[at..at + m]);
+            if replay {
+                // the mix's gains, as the mix's pass recorded them; the limiter replays its own
+                for i in 0..m {
+                    let g = self.tap_gains.pop_front().unwrap_or(1.0) as f64;
+                    if g != 1.0 {
+                        bl[i] = (bl[i] as f64 * g) as f32;
+                        br[i] = (br[i] as f64 * g) as f32;
+                    }
+                }
+                deepest = deepest.max(self.limit(bl, br));
+                at += m;
+                continue;
+            }
+            let pre = &mut self.pre[..m];
+            pre.fill(1.0);
+            if !self.trim.unity() {
+                for i in 0..m {
+                    let g = self.trim.next();
+                    if g != 1.0 {
+                        bl[i] = (bl[i] as f64 * g) as f32;
+                        br[i] = (br[i] as f64 * g) as f32;
+                        pre[i] *= g;
+                    }
+                }
+            }
+            if !self.comp.idle() {
+                self.comp.process(bl, br, pre);
+                if self.comp.gr_db > self.comp_max_db {
+                    self.comp_max_db = self.comp.gr_db;
+                }
+                if self.comp.amount > 0.0 {
+                    self.comp_sum += self.comp.gr_db * m as f64;
+                    self.comp_frames += m as u64;
+                }
+            }
+            if !self.loudness.idle() {
+                self.loudness.process(bl, br, pre);
+            }
+            if self.tap == GainTap::Record {
+                self.tap_gains.extend(pre.iter().map(|g| *g as f32));
+            }
+            deepest = deepest.max(self.limit(bl, br));
+            at += m;
+        }
+        self.limiter_db = deepest;
+    }
+
+    /// The limiter over one chunk, crossfading with the dry signal while it is switched.
+    /// Returns its deepest reduction, dB.
+    fn limit(&mut self, l: &mut [f32], r: &mut [f32]) -> f64 {
+        let m = l.len();
+        let target = if self.lim_on { 1.0f32 } else { 0.0 };
+        if self.lim_mix == 0.0 && target == 0.0 {
+            self.lim_cold = true;
+            return 0.0;
+        }
+        if self.lim_cold {
+            self.limiter.reset();
+            self.lim_cold = false;
+        }
+        let fading = self.lim_mix != target;
+        if fading {
+            self.dry_l[..m].copy_from_slice(l);
+            self.dry_r[..m].copy_from_slice(r);
+        }
+        self.limiter.process(l, Some(r), m);
+        let gr = self.limiter.gain_reduction_db();
+        if gr > 0.0 {
+            self.limited_frames += self.limiter_count();
+        }
+        if gr > self.limiter_max_db {
+            self.limiter_max_db = gr;
+        }
+        if fading {
+            for i in 0..m {
+                self.lim_mix = if self.lim_mix < target {
+                    (self.lim_mix + self.lim_step).min(target)
+                } else {
+                    (self.lim_mix - self.lim_step).max(target)
+                };
+                let w = self.lim_mix;
+                l[i] = self.dry_l[i] * (1.0 - w) + l[i] * w;
+                r[i] = self.dry_r[i] * (1.0 - w) + r[i] * w;
+            }
+        }
+        gr
+    }
+
+    /// Frames the limiter turned down since the last call (its own count).
+    fn limiter_count(&mut self) -> u64 {
+        let s = self.limiter.limited_frames();
+        let d = s.saturating_sub(self.limited_seen);
+        self.limited_seen = s;
+        d
+    }
+
+    pub fn meter(&self) -> MasterBusMeter {
+        MasterBusMeter {
+            trim_db: 20.0 * log10(self.trim.gain.max(1e-12)),
+            comp_db: self.comp.gr_db,
+            loudness_gain_db: self.loudness.gain_db,
+            short_term_lufs: self.loudness.short_term_lufs,
+            limiter_db: self.limiter_db,
+            limiter_max_db: self.limiter_max_db,
+            limited_frames: self.limited_frames,
+            frames: self.frames,
+            comp_max_db: self.comp_max_db,
+            comp_mean_db: if self.comp_frames > 0 { self.comp_sum / self.comp_frames as f64 } else { 0.0 },
+        }
+    }
+
+    /// Start the since-figures of [`MasterBusMeter`] again.
+    pub fn reset_statistics(&mut self) {
+        self.limiter_max_db = 0.0;
+        self.limited_frames = 0;
+        self.frames = 0;
+        self.comp_max_db = 0.0;
+        self.comp_sum = 0.0;
+        self.comp_frames = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fx::true_peak;
+    use crate::musicality::loudness::IntegratedLoudness;
+
+    const SR: f64 = 48000.0;
+
+    /// A deterministic noise (xorshift), uniform in -1..1.
+    fn noise(n: usize, seed: u64) -> Vec<f32> {
+        let mut s = seed | 1;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32
+            })
+            .collect()
+    }
+
+    fn run(bus: &mut MasterBus, l: &mut [f32], r: &mut [f32], block: usize) {
+        let mut at = 0;
+        while at < l.len() {
+            let m = (l.len() - at).min(block);
+            bus.process(&mut l[at..at + m], &mut r[at..at + m]);
+            at += m;
+        }
+    }
+
+    fn only_limit(c: f64) -> MasterBusSettings {
+        MasterBusSettings { limit: Some(c), ..MasterBusSettings::bypass() }
+    }
+
+    /// Hot signals: a sine at +6 dBFS, a quarter-rate sine placed for intersample peaks, white
+    /// noise at +10 dB, a square wave, clicks.
+    fn hot() -> Vec<(&'static str, Vec<f32>, Vec<f32>)> {
+        let n = (SR * 2.0) as usize;
+        let tau = core::f64::consts::TAU;
+        let sine: Vec<f32> = (0..n).map(|i| (2.0 * libm::sin(tau * 997.0 * i as f64 / SR)) as f32).collect();
+        let isp: Vec<f32> = (0..n).map(|i| (3.0 * libm::sin(tau * 0.25 * i as f64 + core::f64::consts::FRAC_PI_4)) as f32).collect();
+        let wn: Vec<f32> = noise(n, 7).iter().map(|x| x * 3.2).collect();
+        let wn2: Vec<f32> = noise(n, 11).iter().map(|x| x * 3.2).collect();
+        let square: Vec<f32> = (0..n).map(|i| if (i / 40) % 2 == 0 { 1.8 } else { -1.8 }).collect();
+        let clicks: Vec<f32> = (0..n).map(|i| if i % 4800 < 3 { 4.0 } else { 0.05 * libm::sin(tau * 60.0 * i as f64 / SR) as f32 }).collect();
+        vec![
+            ("sine +6", sine.clone(), sine),
+            ("intersample", isp.clone(), isp.iter().map(|x| -x).collect()),
+            ("noise +10", wn, wn2),
+            ("square", square.clone(), square),
+            ("clicks", clicks.clone(), clicks),
+        ]
+    }
+
+    #[test]
+    fn the_limiter_never_passes_its_ceiling() {
+        for ceiling in [-1.0, -0.3, -3.0, -6.0] {
+            for (name, l0, r0) in hot() {
+                // and a tail of silence, so the signal's end goes through the limiter too (a meter's
+                // FIR rings on a waveform cut off mid-swing)
+                let (mut l, mut r) = (l0.clone(), r0.clone());
+                l.extend(core::iter::repeat(0.0).take(4800));
+                r.extend(core::iter::repeat(0.0).take(4800));
+                let mut bus = MasterBus::new(SR, only_limit(ceiling));
+                run(&mut bus, &mut l, &mut r, 128);
+                let tp = true_peak::dbtp(&l, Some(&r));
+                assert!(tp <= ceiling, "{name} at {ceiling} dBTP: true peak {tp:.3} dBTP");
+                // and 16x, a finer look between the samples than BS.1770's 4x, on the signals with
+                // little near Nyquist (white noise and a naive square have as much at 23 kHz as anywhere, where the 4x
+                // FIR, BS.1770's own, rolls off: there the standard's reading is the one that counts)
+                if !name.starts_with("noise") && name != "square" {
+                    let fine = fine_peak_db(&l).max(fine_peak_db(&r));
+                    assert!(fine <= ceiling + 0.05, "{name} at {ceiling} dBTP: 16x peak {fine:.3}");
+                }
+                assert!(bus.meter().limiter_max_db > 0.0, "{name}: the limiter never acted");
+            }
+        }
+    }
+
+    /// The peak between samples by 16x windowed-sinc interpolation (64 taps a side).
+    fn fine_peak_db(x: &[f32]) -> f64 {
+        let mut peak = 0f64;
+        let k = 64i64;
+        for i in 0..x.len() as i64 {
+            for p in 0..16 {
+                let t = i as f64 + p as f64 / 16.0;
+                let mut s = 0.0;
+                for j in (i - k + 1)..=(i + k) {
+                    if j < 0 || j >= x.len() as i64 {
+                        continue;
+                    }
+                    let d = t - j as f64;
+                    let sinc = if d == 0.0 { 1.0 } else { libm::sin(core::f64::consts::PI * d) / (core::f64::consts::PI * d) };
+                    let w = 0.5 + 0.5 * libm::cos(core::f64::consts::PI * d / k as f64);
+                    s += x[j as usize] as f64 * sinc * w;
+                }
+                peak = peak.max(s.abs());
+            }
+            if i > 20000 {
+                break;
+            }
+        }
+        20.0 * log10(peak.max(1e-12))
+    }
+
+    #[test]
+    fn the_loudness_stage_converges_within_one_lu() {
+        let n = (SR * 30.0) as usize;
+        for (target, gain) in [(-14.0, 0.15f32), (-14.0, 0.6), (-18.0, 0.2), (-10.0, 0.5)] {
+            // pink-ish noise: white through a gentle lowpass, at a crest the limiter leaves alone
+            let shape = |x: Vec<f32>| {
+                let mut y = 0f32;
+                x.into_iter().map(|v| { y += 0.3 * (v - y); y * gain }).collect::<Vec<f32>>()
+            };
+            let (mut l, mut r) = (shape(noise(n, 3)), shape(noise(n, 5)));
+            let s = MasterBusSettings { loudness: Some(target), limit: None, ..MasterBusSettings::bypass() };
+            let mut bus = MasterBus::new(SR, s);
+            run(&mut bus, &mut l, &mut r, 128);
+            let tail = (SR * 10.0) as usize;
+            let lufs = IntegratedLoudness::lufs(&l[n - tail..], &r[n - tail..], SR);
+            assert!((lufs - target).abs() <= 1.0, "target {target}, input gain {gain}: {lufs:.2} LUFS");
+        }
+    }
+
+    #[test]
+    fn the_trim_ramps_without_zipper_noise() {
+        // DC through the trim: each sample-to-sample step is one ramp step, never a jump
+        let n = 48000;
+        let mut bus = MasterBus::new(SR, MasterBusSettings::bypass());
+        let (mut l, mut r) = (vec![0.5f32; n], vec![0.5f32; n]);
+        let ramp = (TRIM_RAMP_SECONDS * SR) as usize;
+        let mut at = 0;
+        // a jump of +6 dB, then a control line's ramp sent a value every 16 ms, then -12 dB at once
+        let moves: Vec<(usize, f64)> = (0..30).map(|k| (2400 + k * 768, 0.2 * k as f64)).chain([(40000, -12.0)]).collect();
+        let mut mi = 0;
+        while at < n {
+            if mi < moves.len() && moves[mi].0 <= at {
+                bus.set(MasterBusSettings { trim_db: moves[mi].1, ..MasterBusSettings::bypass() });
+                mi += 1;
+            }
+            let m = 64.min(n - at);
+            bus.process(&mut l[at..at + m], &mut r[at..at + m]);
+            at += m;
+        }
+        let worst = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+        // the biggest move is the last, from +5.8 dB to -12 dB in one ramp
+        let biggest = 0.5 * (db_to_lin(5.8) - db_to_lin(-12.0)) as f32 / ramp as f32;
+        assert!(worst <= biggest * 1.001, "a step of {worst} (one ramp step is at most {biggest})");
+        // and it lands exactly
+        assert_eq!(l[n - 1], (0.5f64 * db_to_lin(-12.0)) as f32);
+    }
+
+    #[test]
+    fn bypass_is_bit_transparent() {
+        let n = 20000;
+        let (l0, r0) = (noise(n, 21), noise(n, 23));
+        // all at rest
+        let mut bus = MasterBus::new(SR, MasterBusSettings::bypass());
+        let (mut l, mut r) = (l0.clone(), r0.clone());
+        run(&mut bus, &mut l, &mut r, 128);
+        assert_eq!((l.clone(), r.clone()), (l0.clone(), r0.clone()));
+        assert_eq!(bus.latency(), 0);
+        // every stage on, then all switched off: once settled, the bus is the input again
+        let on = MasterBusSettings { trim_db: 3.0, comp: 0.8, loudness: Some(-14.0), limit: Some(-1.0) };
+        let mut bus = MasterBus::new(SR, on);
+        let (mut l, mut r) = (noise(SR as usize * 4, 1), noise(SR as usize * 4, 2));
+        run(&mut bus, &mut l, &mut r, 128);
+        bus.set(MasterBusSettings::bypass());
+        let (mut l, mut r) = (noise(SR as usize * 20, 3), noise(SR as usize * 20, 4));
+        run(&mut bus, &mut l, &mut r, 128);
+        assert!(bus.idle(), "settled back to rest");
+        let (mut l, mut r) = (l0.clone(), r0.clone());
+        run(&mut bus, &mut l, &mut r, 128);
+        assert_eq!((l, r), (l0.clone(), r0.clone()));
+        // a limiter that never reaches its ceiling is the input, its lookahead late
+        let quiet: Vec<f32> = l0.iter().map(|x| x * 0.25).collect();
+        let mut bus = MasterBus::new(SR, only_limit(-1.0));
+        let (mut l, mut r) = (quiet.clone(), quiet.clone());
+        run(&mut bus, &mut l, &mut r, 128);
+        let d = bus.latency();
+        assert!(d > 0);
+        assert_eq!(&l[d..], &quiet[..n - d]);
+    }
+
+    #[test]
+    fn the_glue_compressor_stays_gentle() {
+        let n = (SR * 6.0) as usize;
+        let (mut l, mut r) = (noise(n, 31), noise(n, 37));
+        let s = MasterBusSettings { comp: 1.0, ..MasterBusSettings::bypass() };
+        let mut bus = MasterBus::new(SR, s);
+        run(&mut bus, &mut l, &mut r, 128);
+        let m = bus.meter();
+        assert!(m.comp_max_db > 1.0 && m.comp_max_db <= GlueComp::max_reduction_db(1.0) + 1e-9, "{m:?}");
+        assert_eq!(GlueComp::ratio(COMP_ON), 2.0);
+        assert!(GlueComp::max_reduction_db(COMP_ON) <= 3.0);
+    }
+
+    #[test]
+    fn the_bus_is_deterministic_whatever_the_block() {
+        let n = (SR * 3.0) as usize;
+        let (l0, r0) = (noise(n, 41).iter().map(|x| x * 1.5).collect::<Vec<f32>>(), noise(n, 43));
+        let s = MasterBusSettings { trim_db: 2.0, comp: 0.5, loudness: Some(-14.0), limit: Some(-1.0) };
+        let mut outs = Vec::new();
+        for block in [128, 37, 512, 1000] {
+            let mut bus = MasterBus::new(SR, s);
+            let (mut l, mut r) = (l0.clone(), r0.clone());
+            run(&mut bus, &mut l, &mut r, block);
+            outs.push((l, r));
+        }
+        for o in &outs[1..] {
+            assert!(o == &outs[0]);
+        }
+    }
+
+    #[test]
+    fn stems_replaying_the_bus_add_up_to_the_master() {
+        // two "parts": a loud low sine and noise, mixed hot so every stage works
+        let n = 4 * 48_000;
+        let a: Vec<f32> = (0..n).map(|i| (1.4 * libm::sin(i as f64 * 2.0 * core::f64::consts::PI * 70.0 / SR)) as f32).collect();
+        let b: Vec<f32> = noise(n, 9).iter().map(|x| x * 0.6).collect();
+        let s = MasterBusSettings { trim_db: 3.0, comp: 0.7, loudness: Some(-10.0), limit: Some(-1.0) };
+        let mut mix_bus = MasterBus::new(SR, s);
+        mix_bus.set_tap(GainTap::Record);
+        let (mut ml, mut mr): (Vec<f32>, Vec<f32>) = ((0..n).map(|i| a[i] + b[i]).collect(), (0..n).map(|i| a[i] + b[i]).collect());
+        run(&mut mix_bus, &mut ml, &mut mr, 300);
+        let pre: Vec<f32> = mix_bus.tap_gains.drain(..).collect();
+        let lim: Vec<f32> = mix_bus.limiter_tap_gains().drain(..).collect();
+        assert_eq!(pre.len(), n);
+        assert!(lim.iter().any(|g| *g < 0.9), "the limiter worked");
+        let mut sum = vec![0.0f64; n];
+        for part in [&a, &b] {
+            let mut bus = MasterBus::new(SR, s);
+            bus.set_tap(GainTap::Replay);
+            bus.tap_gains.extend(pre.iter().copied());
+            bus.limiter_tap_gains().extend(lim.iter().copied());
+            let (mut l, mut r) = (part.clone(), part.clone());
+            // a different block size: the replay does not depend on it
+            run(&mut bus, &mut l, &mut r, 512);
+            for i in 0..n {
+                sum[i] += l[i] as f64;
+            }
+        }
+        let worst = (0..n).map(|i| (sum[i] - ml[i] as f64).abs()).fold(0.0, f64::max);
+        assert!(worst < 1e-4, "the parts add up to the master: worst {worst}");
+    }
+
+    #[test]
+    fn switching_the_limiter_crossfades() {
+        let n = 9600;
+        let tone: Vec<f32> = (0..n).map(|i| (0.95 * libm::sin(core::f64::consts::TAU * 220.0 * i as f64 / SR)) as f32).collect();
+        let mut bus = MasterBus::new(SR, MasterBusSettings::bypass());
+        let (mut l, mut r) = (tone.clone(), tone.clone());
+        bus.process(&mut l[..4800], &mut r[..4800]);
+        bus.set(only_limit(-1.0));
+        bus.process(&mut l[4800..], &mut r[4800..]);
+        let worst = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+        // a 220 Hz sine at 0.95 moves at most 0.95 * 2π * 220 / 48000 a sample; the fade adds little
+        assert!(worst < 0.05, "a jump of {worst}");
+    }
+
+    #[test]
+    fn settings_from_json() {
+        let d = MasterBusSettings::default();
+        assert_eq!(d.limit, Some(-1.0));
+        assert_eq!(d.delta_json(), None);
+        let p = |t: &str| JsonValue::parse(t).unwrap();
+        let s = d.with_json(&p(r#"{"trim":2,"comp":"on","loudness":-14}"#)).unwrap();
+        assert_eq!(s, MasterBusSettings { trim_db: 2.0, comp: COMP_ON, loudness: Some(-14.0), limit: Some(-1.0) });
+        let s = s.with_json(&p(r#"{"limit":"off","loudness":"off"}"#)).unwrap();
+        assert_eq!((s.limit, s.loudness), (None, None));
+        assert!(d.with_json(&p(r#"{"trim":20}"#)).is_err());
+        assert!(d.with_json(&p(r#"{"limit":1}"#)).is_err());
+        assert!(d.with_json(&p(r#"{}"#)).is_err());
+        assert_eq!(s.with_json(&p(r#"{"reset":true}"#)).unwrap(), d);
+        let back = MasterBusSettings::default().with_json(&s.delta_json().unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(MasterBusSettings::default().words(), "master limit -1 dBTP");
+    }
+}
+

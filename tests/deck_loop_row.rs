@@ -1036,6 +1036,8 @@ fn inpulse_loop_pads_switch_loops_and_light_while_they_play() {
 
 fn rig_engine_placeholder() -> djrust::host::deck::Engine {
     let mut c = djrust::host::deck::EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.decks = Vec::new();
     djrust::host::deck::engine(c).0
 }
@@ -1189,6 +1191,8 @@ fn a_replayed_action_finds_its_clip_in_the_library() {
 fn a_take_on_the_loop_channel_sits_level_with_a_centred_deck() {
     use djrust::host::deck::{engine, EngineConfig};
     let mut c = EngineConfig::new(SR);
+    // a neutral master: this file tests what reaches it, not the master bus (docs/MASTER-BUS.md)
+    c.master_bus = djrust::fx::master_bus::MasterBusSettings::bypass();
     c.extended = false;
     let (mut e, mut r) = engine(c);
     assert_eq!(e.crossfader, 0.5);
