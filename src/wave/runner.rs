@@ -2867,8 +2867,9 @@ fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_
         tau = (f64::from(e.decay_ms) / 1000.0 * lane.decay_move.max(0.0)).clamp(0.03, 10.0);
     }
     lane.md[v] = libm::exp(-lane.st[INV_SR] / tau);
-    lane.sd[v] = w;
-    lane.sa[v] = cur - w;
+    let level = w * e.gain();
+    lane.sd[v] = level;
+    lane.sa[v] = cur - level;
     // a sung note is held and let go, not a decay of its own: see `NoteGate`
     if let Some(f) = lane.formant.as_mut() {
         f.arm(v, if dur_ms > 0.0 { dur_ms } else { 100.0 }, f64::from(e.decay_ms), lane.decay_move, sr);
@@ -2984,6 +2985,9 @@ fn hit(
         });
     }
     let w = vel as f64 / 127.0;
+    let e = n.expr.get(t).copied().unwrap_or_default();
+    // a note's `gain`: its amplitude, not what its velocity opens
+    let g = e.gain();
     if !lane.is_tonal {
         if lane.sample_slot >= 0 {
             // a sampled kit: the hit is its GM key; a closed hat ends the open hat's ring
@@ -2996,7 +3000,7 @@ fn hit(
             let lane = &mut lanes[li];
             // (a note struck again while held is ended first)
             end_kit_note(lane, now, frame, keys);
-            let velocity = (libm::round((w * lane.kit_velocity).min(1.0) * 127.0) as i64).max(1);
+            let velocity = (libm::round((w * g * lane.kit_velocity).min(1.0) * 127.0) as i64).max(1);
             lane.kit_held_until = now + hold_samples(lane.kit_hold_ms, sr);
             return Some(SampleNote {
                 slot: lane.sample_slot as usize,
@@ -3016,7 +3020,7 @@ fn hit(
         let lane = &mut lanes[li];
         lane.choking = false;
         for e in 0..lane.num_exp {
-            lane.s[e] += lane.alpha[e] * w;
+            lane.s[e] += lane.alpha[e] * w * g;
         }
         if lane.carrier == Carrier::Sweep {
             lane.st[SWEEP] = 1.0;
@@ -3029,7 +3033,6 @@ fn hit(
     } else {
         n.dur_ms[t]
     };
-    let e = n.expr.get(t).copied().unwrap_or_default();
     if e.ratchet >= 2 {
         // each strike of a ratchet is as long as its share of the step
         dur_ms = (dur_ms / f64::from(e.ratchet)).min(60000.0 / (tempo * PPQ) / f64::from(e.ratchet));
@@ -3040,7 +3043,7 @@ fn hit(
         return Some(SampleNote {
             slot: lane.sample_slot as usize,
             note,
-            velocity: vel,
+            velocity: if g == 1.0 { vel } else { (libm::round(vel as f64 * g) as i64).clamp(1, 127) },
             dur_ms,
             frame,
             lane: lane.uid,
@@ -5146,6 +5149,8 @@ impl WaveRunner {
                     }
                     let note = played_note(harmony.as_ref(), &lanes[li], n, t, ctx.step);
                     let e = n.expr.get(t).copied().unwrap_or_default();
+                    // a note's own `late` (a part's swing), samples after the step, on top of the groove
+                    let late = f64::from(e.late) / 100.0 * spt;
                     if e.ratchet >= 2 || e.flam || e.offset > 0 {
                         // A ratchet, a flam or an offset (a cross-rhythm's note between the
                         // sixteenths): its strikes, each an offset (samples from the step, the
@@ -5153,9 +5158,9 @@ impl WaveRunner {
                         // wait with the groove's held notes.
                         let (base, vel) = if groove {
                             let (delay_ms, vel) = ctx.timing(lanes[li].is_tonal, n, t, note);
-                            (delay_ms / 1000.0 * sr, vel)
+                            (delay_ms / 1000.0 * sr + late, vel)
                         } else {
-                            (0.0, n.vel[t])
+                            (late, n.vel[t])
                         };
                         let mut plan = [(0.0f64, 0i64); 1 + crate::pflow::MAX_RATCHET as usize];
                         let mut count = 0;
@@ -5192,9 +5197,9 @@ impl WaveRunner {
                                 }
                             }
                         }
-                    } else if groove {
-                        let (delay_ms, vel) = ctx.timing(lanes[li].is_tonal, n, t, note);
-                        let delay = delay_ms / 1000.0 * sr;
+                    } else if groove || late > 0.0 {
+                        let (delay_ms, vel) = if groove { ctx.timing(lanes[li].is_tonal, n, t, note) } else { (0.0, n.vel[t]) };
+                        let delay = delay_ms / 1000.0 * sr + late;
                         if delay >= 1.0 && held.len() < GROOVE_CAPACITY {
                             let due = clock_samples + delay;
                             held.push(Held {

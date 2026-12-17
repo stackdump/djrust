@@ -227,6 +227,18 @@ pub struct NoteExpr {
     /// played where it falls and not snapped (BeatScript's `cross(...)`).
     #[cfg_attr(feature = "transfer", serde(default))]
     pub offset: u16,
+    /// `"gain": dB` ([`NOTE_GAIN_DB`]): the note's level, on top of its velocity (BeatScript's
+    /// `gain=` on a part: a pad louder than `vel=127` makes it, a part turned down inside a deck).
+    /// It moves the voice's amplitude only, not what the velocity opens (an acid voice's accent, a
+    /// filter's velocity): a sampled voice, whose level is its velocity, takes it in the velocity and
+    /// stops at 127. 0 is as written.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub gain_db: i8,
+    /// `"late": pct`: the note sounds `pct` hundredths of a sixteenth after its step (0..100),
+    /// on top of the project's groove: BeatScript's `swing=` on a part, which writes it on the
+    /// part's off sixteenths (a hat that swings over a straight clap). 0 is on the step.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub late: u8,
 }
 
 /// What strikes a resonator: a burst of noise, or an impulse (a mallet, a pick's click).
@@ -288,8 +300,11 @@ impl ResKnobs {
     }
 }
 
+/// The range of a note's `gain`, dB.
+pub const NOTE_GAIN_DB: (i8, i8) = (-48, 24);
+
 /// A note's own settings of the acid voice's knobs (`"cutoff"` Hz; `"res"`, `"env"`, `"accent"`,
-/// `"drive"` 0..100, a knob's turn as on the box). Unset is the voice's own setting: a cutoff of
+/// `"drive"`, `"tone"` 0..100, a knob's turn as on the box). Unset is the voice's own setting: a cutoff of
 /// 0, the others `None`. Written to a binding only where set, so a document without them keeps
 /// its canonical text and CID.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -305,6 +320,10 @@ pub struct AcidKnobs {
     pub accent: Option<u8>,
     /// How hard the oscillator drives the filter's saturation, 0..100 (0 the clean voice).
     pub drive: Option<u8>,
+    /// The oscillator's shape, 0..100: 0 a sine (a round sub bass), 100 the voice's own saw or
+    /// square, between them the two mixed. Accents and slides play on it as on the saw.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub tone: Option<u8>,
 }
 
 /// The range a note's `cutoff` takes, Hz (the acid voice's cutoff knob).
@@ -326,6 +345,7 @@ impl AcidKnobs {
             env: pct("env"),
             accent: pct("accent"),
             drive: pct("drive"),
+            tone: pct("tone"),
         }
     }
 
@@ -333,7 +353,7 @@ impl AcidKnobs {
         if self.cutoff_hz > 0 {
             midi.set("cutoff", JsonValue::int(i64::from(self.cutoff_hz)));
         }
-        for (k, v) in [("res", self.res), ("env", self.env), ("accent", self.accent), ("drive", self.drive)] {
+        for (k, v) in [("res", self.res), ("env", self.env), ("accent", self.accent), ("drive", self.drive), ("tone", self.tone)] {
             if let Some(v) = v {
                 midi.set(k, JsonValue::int(i64::from(v)));
             }
@@ -363,6 +383,15 @@ impl NoteExpr {
         self.glide_ms > 0 || self.pitch_drop > 0
     }
 
+    /// The note's `gain` as a factor on its amplitude (1 when it has none).
+    pub fn gain(&self) -> f64 {
+        if self.gain_db == 0 {
+            1.0
+        } else {
+            libm::pow(10.0, f64::from(self.gain_db) / 20.0)
+        }
+    }
+
     /// Read from a binding's (or a roll note's) JSON: `glide`, `decay`, `pitchDrop`, `ratchet`,
     /// `flam`, `slide`, and the acid knobs (`cutoff`, `res`, `env`, `accent`, `drive`). Out-of-range values are clamped; a ratchet of 0 or 1 is none.
     pub fn from_json(m: &JsonValue) -> NoteExpr {
@@ -380,6 +409,12 @@ impl NoteExpr {
             acid: AcidKnobs::from_json(m),
             res: ResKnobs::from_json(m),
             offset: num("offset", f64::from(OFFSET_DIVS - 1)) as u16,
+            gain_db: m
+                .get("gain")
+                .and_then(JsonValue::as_f64)
+                .filter(|v| v.is_finite())
+                .map_or(0, |v| libm::round(v).clamp(f64::from(NOTE_GAIN_DB.0), f64::from(NOTE_GAIN_DB.1)) as i8),
+            late: num("late", 100.0) as u8,
         }
     }
 
@@ -407,6 +442,12 @@ impl NoteExpr {
         self.res.write(midi);
         if self.offset > 0 {
             midi.set("offset", JsonValue::int(i64::from(self.offset)));
+        }
+        if self.gain_db != 0 {
+            midi.set("gain", JsonValue::int(i64::from(self.gain_db)));
+        }
+        if self.late > 0 {
+            midi.set("late", JsonValue::int(i64::from(self.late)));
         }
     }
 }
