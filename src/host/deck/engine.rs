@@ -1603,6 +1603,7 @@ impl Engine {
         if !self.decks[i].mirror.is_playing() {
             self.decks[i].mirror.publish_mutes(&p.project.graph.muted);
         }
+        let landing = (p.project.generation, p.project.graph.tick);
         let marking = p.project.marking.clone();
         // a net loop holds the clock inside its window, where the bar line a playing deck's
         // project waits for may never come: it ends now, and the deck plays on to the swap
@@ -1612,6 +1613,7 @@ impl Engine {
             // the project's marking mirror and layout are kept for the readers (`remember`)
             self.decks[i].mirror.remember_marking(marking);
             let d = &mut self.decks[i];
+            d.track.landing = Some(landing);
             let old = d.project.replace(p.source);
             let old_parts = (
                 std::mem::replace(&mut d.roles, p.roles),

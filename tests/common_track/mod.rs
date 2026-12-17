@@ -31,6 +31,19 @@ impl Stepper {
     pub fn new(sr: f64, extended: bool) -> Stepper {
         let mut c = EngineConfig::new(sr);
         c.extended = extended;
+        Stepper::with(c, sr)
+    }
+
+    /// The app's engine with Swift's hand-over at a bar line (`WaveOptions::bar_line_swap`
+    /// off): what the Swift goldens were dumped from. The app plays the bar's last step before a
+    /// swap and carries a song on from the bar line, a deliberate divergence.
+    pub fn swift(sr: f64) -> Stepper {
+        let mut c = EngineConfig::new(sr);
+        c.options = Some(djrust::wave::WaveOptions { bar_line_swap: false, ..djrust::wave::WaveOptions::extended() });
+        Stepper::with(c, sr)
+    }
+
+    fn with(c: EngineConfig, sr: f64) -> Stepper {
         let (e, r) = engine(c);
         Stepper {
             e,

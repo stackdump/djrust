@@ -113,15 +113,25 @@ pub fn toggle_role(disabled: &[String], role: &str, is_on: bool) -> Option<bool>
     }
 }
 
-/// `nextSwapTick`: the first tick of the next bar's hand-over, less one: a project prepared
-/// from here carries on where the playing one would have been.
+/// `nextSwapTick`: the tick of the next bar's hand-over, the bar's last step: the runner plays it
+/// and the project waiting for the bar line goes in after it (`WaveRunner::do_tick`).
 pub fn next_swap_tick(tick: i64) -> i64 {
     let t = tick.max(0);
     t + (15 - t % 16)
 }
 
+/// The tick a project that carries on from the next bar is prepared from when the hand-over
+/// plays the bar's last step (`WaveOptions::bar_line_swap`): the bar line after the hand-over
+/// ([`next_swap_tick`] + 1), the step the playing one would have played there. (Swift prepares
+/// from [`next_swap_tick`] and plays nothing on the swap tick, so the song carried on comes back
+/// a sixteenth late after every kit, palette or mix move.)
+pub fn next_bar_tick(tick: i64) -> i64 {
+    next_swap_tick(tick) + 1
+}
+
 /// `nextBarStart`: where a change made "from the next bar" starts: the tick to prepare from
-/// and the bar line the change begins on.
+/// and the bar line the change begins on (with `WaveOptions::bar_line_swap`, the host prepares
+/// a deck that plays from the bar line: [`next_bar_tick`]).
 pub fn next_bar_start(is_playing: bool, tick: i64) -> (i64, i64) {
     if is_playing {
         let t = next_swap_tick(tick);

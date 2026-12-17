@@ -360,6 +360,13 @@ pub struct WaveOptions {
     /// (GO-DIVERGENCE.md 5); on in `WaveOptions::extended`. The deck reads it (`DeckCore`), and
     /// the project prepared with it carries it ([`WaveProject::turntable_brake`]).
     pub turntable_brake: bool,
+    /// A project waiting for the bar line goes in after the playing one has played its bar's last
+    /// step, and a relocation that carries the song on is prepared from the bar line itself
+    /// (`next_bar_tick`). false = Swift's hand-over (what the parity fixtures run): the swap tick
+    /// plays nothing and the song carried on comes back a sixteenth late. A deliberate dj
+    /// divergence; on in `WaveOptions::extended`. The project prepared with it carries it
+    /// ([`WaveProject::bar_line_swap`]).
+    pub bar_line_swap: bool,
     /// The gain to prepare with instead of measuring one (`.loudness`): a section jump or a
     /// relocation of the song already playing reuses that project's.
     pub track_gain: Option<f64>,
@@ -405,6 +412,7 @@ impl Default for WaveOptions {
             genre: None,
             stingers: None,
             turntable_brake: false,
+            bar_line_swap: false,
             track_gain: None,
             brushes: false,
             hf_tilt: None,
@@ -428,6 +436,7 @@ impl WaveOptions {
             musicality: Fixes::ALL,
             stingers: Some(StingerPolicy::Here),
             turntable_brake: true,
+            bar_line_swap: true,
             master: Master::Limit,
             ..WaveOptions::default()
         }
@@ -1691,6 +1700,8 @@ pub struct WaveProject {
     pub riser: Option<RiserVoice>,
     /// `vinyl-brake` brakes the deck while this project plays (`WaveOptions::turntable_brake`).
     pub turntable_brake: bool,
+    /// The hand-over at a bar line plays the bar's last step first (`WaveOptions::bar_line_swap`).
+    pub bar_line_swap: bool,
     /// The section plan the tonal lanes play through (`.sectionHarmony`, `.harmonicRhythm`);
     /// None = as bound.
     pub harmony: Option<SectionHarmony>,
@@ -2564,6 +2575,7 @@ fn build_lanes(
         energy: None,
         riser: None,
         turntable_brake: opts.turntable_brake,
+        bar_line_swap: opts.bar_line_swap,
         harmony,
         duck_depth: opts.duck_depth,
         duck_slots: ducking,
@@ -3624,6 +3636,8 @@ pub struct WaveRunner {
     playing: bool,
     clock: [f64; 4],
     ticks_in_block: usize,
+    /// The current project has not played a step since it went in ([`load_prepared`]).
+    unplayed: bool,
     /// Set when a stop-transport control fires.
     stopped: bool,
     /// Report fires and tick anchors into `fires` / `anchors` (off by default; they grow, so this
@@ -3811,6 +3825,7 @@ impl WaveRunner {
             playing: false,
             clock: [0.0; 4],
             ticks_in_block: 0,
+            unplayed: false,
             stopped: false,
             record_events: false,
             fires: Vec::new(),
@@ -4240,8 +4255,15 @@ impl WaveRunner {
     }
 
     /// Install a prepared project: immediately when stopped, at the next bar when playing.
+    /// With `WaveOptions::bar_line_swap`, the same song prepared again (a kit or sound chosen,
+    /// `track_serial` equal) for a playing project that has not played a step yet (it was
+    /// installed, or started, and its first tick has not come) goes in at once too: waiting for
+    /// the bar line would play the first bar and then that bar again from the top.
     pub fn load_prepared(&mut self, next: WaveProject) {
-        if self.playing && self.current.is_some() {
+        let at_once = self.unplayed
+            && next.bar_line_swap
+            && self.current.as_ref().is_some_and(|c| c.track_serial == next.track_serial);
+        if self.playing && self.current.is_some() && !at_once {
             if let Some(old) = self.pending.replace(next) {
                 self.retire(old);
             }
@@ -4279,6 +4301,7 @@ impl WaveRunner {
             e.tune(next.echo, tempo);
         }
         self.current = Some(next);
+        self.unplayed = true;
         self.set_tempo(tempo);
     }
 
@@ -4529,6 +4552,7 @@ impl WaveRunner {
             let tail = p.tail.is_some();
             while n < whole && !p.graph.stop_requested {
                 p.graph.advance();
+                self.unplayed = false;
                 if tail {
                     // a mix-out tail aligns on past the song's end (`songEnds` takes the
                     // stop-transport back; the tail stops the deck on its own bar line)
@@ -4557,10 +4581,12 @@ impl WaveRunner {
                 break;
             };
             pos -= 1.0;
-            if self.pending.is_some() && (proj.graph.tick + 1) % 16 == 0 {
-                let next = self.pending.take().unwrap();
+            // (the bar's last step plays, then the waiting project takes over, as in `do_tick`)
+            let bar_end = self.pending.is_some() && (proj.graph.tick + 1) % 16 == 0;
+            let swap_after = bar_end && self.pending.as_ref().is_some_and(|p| p.bar_line_swap);
+            if bar_end && !swap_after {
                 self.current = Some(proj);
-                self.install(next);
+                self.swap_in_pending(false);
                 continue;
             }
             if proj.tail.is_some_and(|t| proj.graph.tick >= t.end_tick()) {
@@ -4570,6 +4596,7 @@ impl WaveRunner {
                 return;
             }
             proj.graph.advance();
+            self.unplayed = false;
             if self.macro_hold_ticks > 0 {
                 self.macro_hold_ticks -= 1;
             }
@@ -4579,7 +4606,9 @@ impl WaveRunner {
                 ends = false;
             }
             self.current = Some(proj);
-            if ends {
+            if swap_after {
+                self.swap_in_pending(false);
+            } else if ends {
                 self.stopped = true;
                 self.stop();
                 return;
@@ -5022,16 +5051,20 @@ impl WaveRunner {
         let Some(mut proj) = self.current.take() else {
             return;
         };
-        if self.pending.is_some() && (proj.graph.tick + 1) % 16 == 0 {
-            let next = self.pending.take().unwrap();
+        // A project waiting for the bar line takes over at the end of this tick, the last step
+        // of the playing project's bar: that step still plays (it is the bar's, and a swap that
+        // silenced it dropped the last sixteenth before every section change), and the new
+        // project plays its first step on the next tick, the bar line. What it plays there is
+        // the step it was prepared from: 0 for a new track, the bar line's tick for the same
+        // song carried on (`next_bar_tick`).
+        // Off (`WaveOptions::bar_line_swap`, Swift's hand-over, the parity fixtures'): the swap
+        // takes this tick and plays nothing in it.
+        let bar_end = self.pending.is_some() && (proj.graph.tick + 1) % 16 == 0;
+        let swap_after = bar_end && self.pending.as_ref().is_some_and(|p| p.bar_line_swap);
+        if bar_end && !swap_after {
             self.current = Some(proj);
-            self.install(next);
             self.ticks_in_block += 1;
-            let (generation, tick) = {
-                let p = self.current.as_ref().unwrap();
-                (p.generation, p.graph.tick)
-            };
-            self.anchor(generation, tick, true);
+            self.swap_in_pending(true);
             return;
         }
         // The mix-out tail's bar line: at the tick boundary of its end tick the deck stops
@@ -5274,6 +5307,7 @@ impl WaveRunner {
             self.macro_hold_ticks -= 1;
         }
         self.ticks_in_block += 1;
+        self.unplayed = false;
         // the song's stop-transport ends the deck, unless a mix-out tail plays on past it
         let mut ends = proj.graph.stop_requested;
         if ends && proj.tail.is_some() {
@@ -5281,10 +5315,30 @@ impl WaveRunner {
             ends = false;
         }
         self.current = Some(proj);
-        if ends {
+        if swap_after {
+            // (the project that comes in plays on: an end the old one reached is not its own)
+            self.swap_in_pending(true);
+        } else if ends {
             self.stopped = true;
             self.stop();
         }
+    }
+
+    /// The project waiting for the bar line goes in now, on the bar's last tick
+    /// ([`do_tick`](Self::do_tick), with the swap's anchor; [`catch_up`](Self::catch_up), without).
+    fn swap_in_pending(&mut self, anchor: bool) {
+        let Some(next) = self.pending.take() else {
+            return;
+        };
+        self.install(next);
+        if !anchor {
+            return;
+        }
+        let (generation, tick) = {
+            let p = self.current.as_ref().unwrap();
+            (p.generation, p.graph.tick)
+        };
+        self.anchor(generation, tick, true);
     }
 
     fn macro_active_with(&self, proj: &WaveProject) -> bool {
@@ -5881,6 +5935,7 @@ impl WaveRunner {
                 let tick = graph.tick + 1; // (`advance` counts first)
                 graph.advance_with(|n, t| play(lanes, n, t, tick));
                 self.ticks_in_block += 1;
+                self.unplayed = false;
                 graph.stop_requested = false; // a scratched-over end of song doesn't stop the deck
             }
             while graph.tick > goal {

@@ -213,7 +213,7 @@ fn first_diff(path: &str, want: &JsonValue, got: &JsonValue) -> Option<String> {
 /// One scenario replayed on an engine of its own: the states compared and the differences found.
 fn check_scenario(g: &JsonValue, sc: &JsonValue) -> (usize, Vec<String>) {
     let name = sc.get("name").and_then(JsonValue::as_str).unwrap();
-    let mut st = Stepper::new(24_000.0, true);
+    let mut st = Stepper::swift(24_000.0);
     st.e.deterministic = true;
     st.e.installed = Some(InstalledSounds::with_catalog(machine(g), catalog(g)));
     let mut checks = 0;

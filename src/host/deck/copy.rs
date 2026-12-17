@@ -15,7 +15,7 @@
 //!
 //! The copy is one line in the action log ("copy A → B ...") and its landing another.
 
-use crate::deck::perform::next_swap_tick;
+use crate::deck::perform::next_bar_tick;
 use crate::deck::turntable::TurntableCommand;
 use crate::session::model::DeckSource;
 use crate::deck::beat::SyncAlign;
@@ -51,7 +51,7 @@ enum Stage {
 
 /// The tick a bar line starts on: the bar after the one `tick` is in.
 fn next_bar_line(tick: i64) -> i64 {
-    next_swap_tick(tick) + 1
+    next_bar_tick(tick)
 }
 
 impl Engine {

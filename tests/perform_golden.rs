@@ -366,7 +366,7 @@ fn every_scenario_matches_swift() {
         let name = sc.get("name").and_then(JsonValue::as_str).unwrap();
         let ops = sc.get("ops").and_then(JsonValue::as_array).unwrap();
         let states = sc.get("states").and_then(JsonValue::as_array).unwrap();
-        let mut stp = Stepper::new(SR, true);
+        let mut stp = Stepper::swift(SR);
         stp.e.start_session().expect("the empty engine is at rest");
         let mut diffs = compare(
             &format!("{name}[start]"),
@@ -452,7 +452,7 @@ fn every_scenario_matches_swift() {
 #[test]
 fn a_checkpoint_carries_the_deck_only_ops_aimed_at_the_loop_channel() {
     use djrust::session::model::DeckParams;
-    let mut stp = Stepper::new(SR, true);
+    let mut stp = Stepper::swift(SR);
     let e = &mut stp.e;
     assert_eq!(e.journal_state(Default::default(), false).loop_channel.quantize, "off");
     let p = |e: &mut djrust::host::deck::Engine, a: DeckAction| e.perform(&a, PerformCtx::default());
@@ -484,7 +484,7 @@ fn a_checkpoint_carries_the_deck_only_ops_aimed_at_the_loop_channel() {
 /// `set_auto_mix`...) and none is counted as unhandled.
 #[test]
 fn applied_says_what_each_op_did() {
-    let mut stp = Stepper::new(SR, true);
+    let mut stp = Stepper::swift(SR);
     let e = &mut stp.e;
     let p = |e: &mut djrust::host::deck::Engine, a: DeckAction| e.perform(&a, PerformCtx::default());
     assert_eq!(
