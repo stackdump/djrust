@@ -368,7 +368,7 @@ struct Rig {
 impl Rig {
     fn new(sr: f64) -> Rig {
         Rig {
-            st: Stepper::new(sr, true),
+            st: Stepper::swift(sr),
             rows: Vec::new(),
             last_digest: None,
             steps: 0,

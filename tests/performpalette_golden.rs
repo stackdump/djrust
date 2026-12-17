@@ -75,7 +75,7 @@ fn palettes_and_real_kit_ids_match_swift() {
         let name = sc.get("name").and_then(JsonValue::as_str).unwrap();
         let ops = sc.get("ops").and_then(JsonValue::as_array).unwrap();
         let states = sc.get("states").and_then(JsonValue::as_array).unwrap();
-        let mut st = Stepper::new(SR, true);
+        let mut st = Stepper::swift(SR);
         st.e.start_session().expect("the empty engine is at rest");
         let row = |st: &Stepper, op: &str| {
             let mut o = djrust::json::JsonObject::new();

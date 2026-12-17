@@ -436,7 +436,7 @@ fn first_diff(path: &str, want: &JsonValue, got: &JsonValue) -> Option<String> {
 fn replay(sc: &JsonValue, sr: f64) -> (Result<(), String>, usize) {
     let name = s(sc, "name");
     let bare = sc.get("bare").and_then(JsonValue::as_bool).unwrap();
-    let mut st = Stepper::new(sr, !bare);
+    let mut st = if bare { Stepper::new(sr, false) } else { Stepper::swift(sr) };
     let mut tr = Tracker::default();
     let mut compared = 0;
     for (n, step) in sc

@@ -235,7 +235,7 @@ fn installed_sounds(g: &JsonValue) -> std::sync::Arc<InstalledSounds> {
 
 impl Rig {
     fn new(g: &JsonValue) -> Rig {
-        let mut st = Stepper::new(22_050.0, true);
+        let mut st = Stepper::swift(22_050.0);
         st.e.deterministic = true;
         st.e.installed = Some(installed_sounds(g));
         Rig {

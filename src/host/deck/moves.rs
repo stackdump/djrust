@@ -7,7 +7,8 @@
 //! from (the spec's or the raw share's `tracks` override) and then rebuilds the same song from
 //! where it plays, at the next bar ([`Engine::retarget`], over [`Engine::relocate`]).
 
-use crate::deck::perform::{next_swap_tick, StemsMuted};
+use crate::deck::perform::{next_bar_tick, next_swap_tick, StemsMuted};
+use std::sync::atomic::Ordering;
 use crate::deck::stinger::{deck_stingers, stinger_steps, StingerStep};
 use crate::fx::MasterMacro;
 use crate::layers::LayerEntry;
@@ -191,10 +192,22 @@ impl Engine {
         }
         d.project = Some(project);
         let tick = d.mirror.tick();
-        let at = if d.mirror.is_playing() {
-            next_swap_tick(tick)
+        let at = if !d.opts.bar_line_swap {
+            // Swift's: one step short of the bar line, from where the deck plays
+            if d.mirror.is_playing() {
+                next_swap_tick(tick)
+            } else {
+                tick
+            }
         } else {
-            tick
+            match d.track.landing {
+                // a track handed over that the audio thread has not put in yet (a section loaded
+                // for its bar line, a share just loaded): it is rebuilt from where it starts, not
+                // from where the one it replaces plays
+                Some((generation, start)) if d.mirror.generation.load(Ordering::Relaxed) != generation => start,
+                _ if d.mirror.is_playing() => next_bar_tick(tick),
+                _ => tick,
+            }
         };
         self.relocate(deck, at, None, None);
     }

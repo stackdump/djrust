@@ -783,6 +783,10 @@ pub struct TrackState {
     /// Bumped by every `generate`, relocation and look-ahead hand-over, and by a load through
     /// `perform`: only the latest request installs (`Deck.generation`).
     pub generation: u64,
+    /// The project handed to the audio thread last: its generation and the tick it starts on,
+    /// until the deck's mirror shows it playing. A retarget made before then (a part's kit set
+    /// right after a section's net is loaded) rebuilds it from that tick.
+    pub landing: Option<(i32, i64)>,
     /// The spec `step_seed` last asked for, while it composes (None once any track loads), so
     /// a fast turn of the wheel counts every click from the seed it is heading to.
     pub seed_target: Option<TrackSpec>,

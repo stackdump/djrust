@@ -57,7 +57,21 @@ impl Engine {
     /// it is still ahead, else the bar line `h`. What auto-mix prepares a phrase early.
     pub fn mix_out_point(&self, deck: &str, h: i64, bars: i64) -> Option<(i64, MixOutTail)> {
         let d = self.deck(deck)?;
-        Some(mix_out_point(&d.sections, h, bars))
+        let (tick, tail) = mix_out_point(&d.sections, h, bars);
+        Some((self.carried_on(deck, tick, tail.from_tick), tail))
+    }
+
+    /// The tick a relocation that carries the song on over a bar line is prepared from: Swift's
+    /// swap tick (`nextSwapTick`, `bar - 1`), or with `WaveOptions::bar_line_swap` the bar line
+    /// itself (`next_bar_tick`). A jump elsewhere (an outro, a section) is not carried on: `tick`
+    /// as it is.
+    fn carried_on(&self, deck: &str, tick: i64, bar: i64) -> i64 {
+        let on = self.deck(deck).is_some_and(|d| d.opts.bar_line_swap && d.mirror.is_playing());
+        if on && tick + 1 == bar {
+            bar
+        } else {
+            tick
+        }
     }
 
     /// `Deck.mixOut(bars:)` (`DeckAction.mixOut`): at the next bar the deck jumps to the
@@ -73,6 +87,7 @@ impl Engine {
         }
         let (tick, tail) =
             perform_mix_out(&d.sections, d.mirror.is_playing(), d.mirror.tick(), bars);
+        let tick = self.carried_on(deck, tick, tail.from_tick);
         self.relocate(deck, tick, Some(tail), None);
         Some(tail)
     }
@@ -88,6 +103,7 @@ impl Engine {
             return None;
         }
         let (tick, rest) = perform_mix_in(d.mirror.is_playing(), d.mirror.tick(), bars)?;
+        let tick = self.carried_on(deck, tick, rest.from);
         self.relocate(deck, tick, None, Some(rest));
         self.deck_mut(deck)?.track.mix_in_end_tick = Some(rest.to);
         Some(rest)
