@@ -34,6 +34,7 @@ pub mod insert;
 pub mod limiter;
 pub mod loop_fx;
 pub mod loop_master;
+pub mod bus_color;
 pub mod master_bus;
 pub mod master_chain;
 pub mod master_macro;

@@ -3,8 +3,9 @@
 //! read back through [`MasterBusMirror`]'s atomics.
 //!
 //! As a live op (`{"op": "master_bus", …}`): `trim` (dB, -12..12), `comp` (0..1, `"on"` = 0.5,
-//! `"off"`), `loudness` (LUFS, or `"off"`), `limit` (dBTP, or `"off"`), `reset` (true: the
-//! default first: trim 0, comp off, loudness off, limit -1 dBTP). Only the keys given change.
+//! `"off"`), `loudness` (LUFS, or `"off"`), `limit` (dBTP, or `"off"`), the colour stages `tape`
+//! (0..1), `tone` (-1..1, `"dark"`, `"bright"`, `"flat"`) and `noise` (0..1), `reset` (true: the
+//! default first: trim 0, comp off, loudness off, limit -1 dBTP, no colour). Only the keys given change.
 //! Traced into the action log and the journal with every key, so an arrangement or a journal
 //! replays it, offline too; an arrangement's start carries it when it is not the default.
 

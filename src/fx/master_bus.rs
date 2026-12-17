@@ -2,8 +2,13 @@
 //! the post chain, before the master level (docs/MASTER-BUS.md):
 //!
 //! ```text
-//! trim (dB, ramped)  ->  glue compressor  ->  loudness (short-term LUFS leveler)  ->  true-peak limiter
+//! colour (tape -> tone -> noise)  ->  trim (dB, ramped)  ->  glue compressor  ->  loudness (short-term LUFS leveler)
+//!   ->  true-peak limiter
 //! ```
+//!
+//! - **Colour** ([`super::bus_color`]): `tape` (soft saturation, rounded transients, 0..1), `tone`
+//!   (a tilt, -1 dark .. 1 bright) and `noise` (a hiss bed, 0..1), all off by default. A mix's
+//!   standing character: the smear a cover or a tape machine puts on it.
 //!
 //! - **Trim**: a clean gain, -12 dB to +12 dB. Every new value is reached by a straight line
 //!   over [`TRIM_RAMP_SECONDS`] from wherever the gain is, so a stepped value or a ramp sent a
@@ -39,6 +44,7 @@ use alloc::vec::Vec;
 use libm::{exp, log10, pow};
 
 pub use super::limiter::GainTap;
+use super::bus_color::BusColor;
 use super::limiter::PeakLimiter;
 use crate::json::{JsonObject, JsonValue};
 use crate::musicality::loudness::KWeighting;
@@ -75,6 +81,12 @@ pub struct MasterBusSettings {
     pub loudness: Option<f64>,
     /// The limiter's ceiling, dBTP (None: off).
     pub limit: Option<f64>,
+    /// Colour: tape saturation 0..1 (0: off).
+    pub tape: f64,
+    /// Colour: tilt -1 (dark) .. 1 (bright) (0: flat).
+    pub tone: f64,
+    /// Colour: a hiss bed 0..1 (0: none).
+    pub noise: f64,
 }
 
 impl Default for MasterBusSettings {
@@ -85,6 +97,9 @@ impl Default for MasterBusSettings {
             comp: 0.0,
             loudness: None,
             limit: Some(DEFAULT_LIMIT_DBTP),
+            tape: 0.0,
+            tone: 0.0,
+            noise: 0.0,
         }
     }
 }
@@ -100,6 +115,21 @@ fn optional_db(v: &JsonValue, key: &str, range: (f64, f64)) -> Result<Option<f64
                 return Err(alloc::format!("master_bus: `{key}` is {} to {}", range.0, range.1));
             }
             Ok(Some(x))
+        }
+    }
+}
+
+/// A colour stage's amount, 0..1: a number, or off (`"off"`, `false`, `null`: 0).
+fn amount(v: &JsonValue, key: &str) -> Result<f64, String> {
+    match v {
+        JsonValue::Null | JsonValue::Bool(false) => Ok(0.0),
+        JsonValue::String(s) if s.eq_ignore_ascii_case("off") => Ok(0.0),
+        _ => {
+            let x = number(v).ok_or_else(|| alloc::format!("master_bus: `{key}` is 0 to 1 or \"off\""))?;
+            if !(0.0..=1.0).contains(&x) {
+                return Err(alloc::format!("master_bus: `{key}` is 0 to 1"));
+            }
+            Ok(x)
         }
     }
 }
@@ -120,6 +150,9 @@ impl MasterBusSettings {
             comp: 0.0,
             loudness: None,
             limit: None,
+            tape: 0.0,
+            tone: 0.0,
+            noise: 0.0,
         }
     }
 
@@ -170,8 +203,32 @@ impl MasterBusSettings {
             s.limit = optional_db(v, "limit", LIMIT_RANGE_DBTP)?;
             any = true;
         }
+        if let Some(v) = p.get("tape") {
+            s.tape = amount(v, "tape")?;
+            any = true;
+        }
+        if let Some(v) = p.get("noise") {
+            s.noise = amount(v, "noise")?;
+            any = true;
+        }
+        if let Some(v) = p.get("tone") {
+            s.tone = match v {
+                JsonValue::Null | JsonValue::Bool(false) => 0.0,
+                JsonValue::String(t) if t.eq_ignore_ascii_case("dark") => super::bus_color::TONE_DARK,
+                JsonValue::String(t) if t.eq_ignore_ascii_case("bright") => super::bus_color::TONE_BRIGHT,
+                JsonValue::String(t) if t.eq_ignore_ascii_case("flat") || t.eq_ignore_ascii_case("off") => 0.0,
+                _ => {
+                    let x = number(v).ok_or("master_bus: `tone` is -1 to 1, \"dark\", \"bright\" or \"flat\"")?;
+                    if !(-1.0..=1.0).contains(&x) {
+                        return Err("master_bus: `tone` is -1 to 1".into());
+                    }
+                    x
+                }
+            };
+            any = true;
+        }
         if !any && p.get("reset").is_none() {
-            return Err("master_bus: one of trim, comp, loudness, limit or reset".into());
+            return Err("master_bus: one of trim, comp, loudness, limit, tape, tone, noise or reset".into());
         }
         Ok(s)
     }
@@ -184,6 +241,9 @@ impl MasterBusSettings {
             ("comp", JsonValue::Number(self.comp)),
             ("loudness", opt(self.loudness)),
             ("limit", opt(self.limit)),
+            ("tape", JsonValue::Number(self.tape)),
+            ("tone", JsonValue::Number(self.tone)),
+            ("noise", JsonValue::Number(self.noise)),
         ]))
     }
 
@@ -205,6 +265,15 @@ impl MasterBusSettings {
         if self.limit != d.limit {
             o.set("limit", opt(self.limit));
         }
+        if self.tape != d.tape {
+            o.set("tape", JsonValue::Number(self.tape));
+        }
+        if self.tone != d.tone {
+            o.set("tone", JsonValue::Number(self.tone));
+        }
+        if self.noise != d.noise {
+            o.set("noise", JsonValue::Number(self.noise));
+        }
         (!o.is_empty()).then_some(JsonValue::Object(o))
     }
 
@@ -212,6 +281,15 @@ impl MasterBusSettings {
     /// limit -1 dBTP` (the stages at rest left out; `master bus off` when all are).
     pub fn words(&self) -> alloc::string::String {
         let mut parts: Vec<alloc::string::String> = Vec::new();
+        if self.tape > 0.0 {
+            parts.push(alloc::format!("tape {}", crate::json::js_number_string(self.tape)));
+        }
+        if self.tone != 0.0 {
+            parts.push(alloc::format!("tone {}", crate::json::js_number_string(self.tone)));
+        }
+        if self.noise > 0.0 {
+            parts.push(alloc::format!("noise {}", crate::json::js_number_string(self.noise)));
+        }
         if self.trim_db != 0.0 {
             parts.push(alloc::format!("trim {}{} dB", if self.trim_db > 0.0 { "+" } else { "" }, crate::json::js_number_string(self.trim_db)));
         }
@@ -557,6 +635,7 @@ pub struct MasterBus {
     /// One chunk's gains before the limiter.
     pre: Vec<f64>,
     settings: MasterBusSettings,
+    color: BusColor,
     trim: Ramp,
     comp: GlueComp,
     loudness: LoudnessStage,
@@ -590,6 +669,7 @@ impl MasterBus {
             tap_gains: VecDeque::new(),
             pre: vec![1.0; CHUNK],
             settings: MasterBusSettings::bypass(),
+            color: BusColor::new(sample_rate),
             trim: Ramp::new(sample_rate, TRIM_RAMP_SECONDS),
             comp: GlueComp::new(sample_rate),
             loudness: LoudnessStage::new(sample_rate),
@@ -622,6 +702,7 @@ impl MasterBus {
     /// New settings. Real-time safe.
     pub fn set(&mut self, s: MasterBusSettings) {
         self.settings = s;
+        self.color.set(s.tape, s.tone, s.noise);
         self.trim.set(db_to_lin(s.trim_db.clamp(-TRIM_MAX_DB, TRIM_MAX_DB)));
         self.comp.set(s.comp.clamp(0.0, 1.0));
         self.loudness.set(s.loudness);
@@ -641,6 +722,7 @@ impl MasterBus {
 
     /// Every ramp at its target, the limiter fully in or out.
     fn settle(&mut self) {
+        self.color.settle();
         self.trim.gain = self.trim.target;
         self.trim.left = 0;
         self.comp.makeup.gain = self.comp.makeup.target;
@@ -659,7 +741,7 @@ impl MasterBus {
 
     /// Nothing to do: every stage at rest and settled.
     pub fn idle(&self) -> bool {
-        self.trim.unity() && self.comp.idle() && self.loudness.idle() && !self.lim_on && self.lim_mix == 0.0
+        self.color.idle() && self.trim.unity() && self.comp.idle() && self.loudness.idle() && !self.lim_on && self.lim_mix == 0.0
     }
 
     /// Record or replay the bus's gains for stems ([`MasterBus::tap_gains`]).
@@ -695,6 +777,10 @@ impl MasterBus {
             let m = (n - at).min(CHUNK);
             let (bl, br) = (&mut l[at..at + m], &mut r[at..at + m]);
             if replay {
+                // the tone (linear: the parts' tones add up to the mix's); not the tape or the hiss
+                if !self.color.tone_idle() {
+                    self.color.process(bl, br, true);
+                }
                 // the mix's gains, as the mix's pass recorded them; the limiter replays its own
                 for i in 0..m {
                     let g = self.tap_gains.pop_front().unwrap_or(1.0) as f64;
@@ -706,6 +792,9 @@ impl MasterBus {
                 deepest = deepest.max(self.limit(bl, br));
                 at += m;
                 continue;
+            }
+            if !self.color.idle() {
+                self.color.process(bl, br, false);
             }
             let pre = &mut self.pre[..m];
             pre.fill(1.0);
@@ -979,7 +1068,7 @@ mod tests {
         assert_eq!((l.clone(), r.clone()), (l0.clone(), r0.clone()));
         assert_eq!(bus.latency(), 0);
         // every stage on, then all switched off: once settled, the bus is the input again
-        let on = MasterBusSettings { trim_db: 3.0, comp: 0.8, loudness: Some(-14.0), limit: Some(-1.0) };
+        let on = MasterBusSettings { trim_db: 3.0, comp: 0.8, loudness: Some(-14.0), limit: Some(-1.0), ..MasterBusSettings::bypass() };
         let mut bus = MasterBus::new(SR, on);
         let (mut l, mut r) = (noise(SR as usize * 4, 1), noise(SR as usize * 4, 2));
         run(&mut bus, &mut l, &mut r, 128);
@@ -1017,7 +1106,7 @@ mod tests {
     fn the_bus_is_deterministic_whatever_the_block() {
         let n = (SR * 3.0) as usize;
         let (l0, r0) = (noise(n, 41).iter().map(|x| x * 1.5).collect::<Vec<f32>>(), noise(n, 43));
-        let s = MasterBusSettings { trim_db: 2.0, comp: 0.5, loudness: Some(-14.0), limit: Some(-1.0) };
+        let s = MasterBusSettings { trim_db: 2.0, comp: 0.5, loudness: Some(-14.0), limit: Some(-1.0), ..MasterBusSettings::bypass() };
         let mut outs = Vec::new();
         for block in [128, 37, 512, 1000] {
             let mut bus = MasterBus::new(SR, s);
@@ -1036,7 +1125,7 @@ mod tests {
         let n = 4 * 48_000;
         let a: Vec<f32> = (0..n).map(|i| (1.4 * libm::sin(i as f64 * 2.0 * core::f64::consts::PI * 70.0 / SR)) as f32).collect();
         let b: Vec<f32> = noise(n, 9).iter().map(|x| x * 0.6).collect();
-        let s = MasterBusSettings { trim_db: 3.0, comp: 0.7, loudness: Some(-10.0), limit: Some(-1.0) };
+        let s = MasterBusSettings { trim_db: 3.0, comp: 0.7, loudness: Some(-10.0), limit: Some(-1.0), ..MasterBusSettings::bypass() };
         let mut mix_bus = MasterBus::new(SR, s);
         mix_bus.set_tap(GainTap::Record);
         let (mut ml, mut mr): (Vec<f32>, Vec<f32>) = ((0..n).map(|i| a[i] + b[i]).collect(), (0..n).map(|i| a[i] + b[i]).collect());
@@ -1077,13 +1166,45 @@ mod tests {
     }
 
     #[test]
+    fn the_colour_stages_from_json_and_back() {
+        let d = MasterBusSettings::default();
+        assert_eq!((d.tape, d.tone, d.noise), (0.0, 0.0, 0.0));
+        let p = JsonValue::parse(r#"{"tape":0.3,"tone":"dark","noise":0.25}"#).unwrap();
+        let s = d.with_json(&p).unwrap();
+        assert_eq!((s.tape, s.tone, s.noise), (0.3, -0.5, 0.25));
+        assert_eq!(s.limit, Some(-1.0));
+        let back = MasterBusSettings::default().with_json(&s.delta_json().unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(s.words(), "master tape 0.3, tone -0.5, noise 0.25, limit -1 dBTP");
+        assert!(d.with_json(&JsonValue::parse(r#"{"tape":1.5}"#).unwrap()).is_err());
+        assert!(d.with_json(&JsonValue::parse(r#"{"tone":-2}"#).unwrap()).is_err());
+        assert_eq!(s.with_json(&JsonValue::parse(r#"{"tape":"off","tone":"flat","noise":0}"#).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn colour_on_the_bus_is_deterministic_whatever_the_block() {
+        let n = 48000;
+        let s = MasterBusSettings { tape: 0.4, tone: -0.3, noise: 0.4, comp: 0.5, ..MasterBusSettings::default() };
+        let src = noise(n, 7);
+        let mut outs = Vec::new();
+        for block in [64usize, 333, 4096] {
+            let mut bus = MasterBus::new(SR, s);
+            let (mut l, mut r) = (src.clone(), src.clone());
+            run(&mut bus, &mut l, &mut r, block);
+            outs.push((l, r));
+        }
+        assert_eq!(outs[0], outs[1]);
+        assert_eq!(outs[0], outs[2]);
+    }
+
+    #[test]
     fn settings_from_json() {
         let d = MasterBusSettings::default();
         assert_eq!(d.limit, Some(-1.0));
         assert_eq!(d.delta_json(), None);
         let p = |t: &str| JsonValue::parse(t).unwrap();
         let s = d.with_json(&p(r#"{"trim":2,"comp":"on","loudness":-14}"#)).unwrap();
-        assert_eq!(s, MasterBusSettings { trim_db: 2.0, comp: COMP_ON, loudness: Some(-14.0), limit: Some(-1.0) });
+        assert_eq!(s, MasterBusSettings { trim_db: 2.0, comp: COMP_ON, loudness: Some(-14.0), limit: Some(-1.0), ..MasterBusSettings::bypass() });
         let s = s.with_json(&p(r#"{"limit":"off","loudness":"off"}"#)).unwrap();
         assert_eq!((s.limit, s.loudness), (None, None));
         assert!(d.with_json(&p(r#"{"trim":20}"#)).is_err());
