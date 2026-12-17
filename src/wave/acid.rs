@@ -107,6 +107,15 @@ pub struct AcidParams {
     /// clean voice; a little is a driven 303's grit).
     #[cfg_attr(feature = "transfer", serde(default))]
     pub drive: f64,
+    /// 0..1: the oscillator's shape, from a sine (0) to the saw or square (1, the default and the
+    /// 303's): the tone knob, a round, dark bass that still takes accents and slides.
+    #[cfg_attr(feature = "transfer", serde(default = "full_tone"))]
+    pub tone: f64,
+}
+
+#[cfg(feature = "transfer")]
+fn full_tone() -> f64 {
+    1.0
 }
 
 impl Default for AcidParams {
@@ -118,6 +127,7 @@ impl Default for AcidParams {
             decay: 0.3,
             accent: 0.8,
             drive: 0.0,
+            tone: 1.0,
         }
     }
 }
@@ -139,6 +149,7 @@ impl AcidParams {
             decay: n("decay", base.decay, 0.01, 10.0),
             accent: n("accent", base.accent, 0.0, 1.0),
             drive: n("drive", base.drive, 0.0, 1.0),
+            tone: n("tone", base.tone, 0.0, 1.0),
         }
     }
 
@@ -153,6 +164,7 @@ impl AcidParams {
             decay: self.decay,
             accent: pct(k.accent, self.accent),
             drive: pct(k.drive, self.drive),
+            tone: pct(k.tone, self.tone),
         }
     }
 }
@@ -197,6 +209,8 @@ pub struct AcidVoice {
     k: f64,
     comp: f64,
     drive: f64,
+    /// The oscillator's shape (`AcidParams::tone`).
+    tone: f64,
     /// The ladder's four integrators and the coupling highpass.
     s: [f64; 4],
     hp_x: f64,
@@ -375,21 +389,21 @@ impl AcidLane {
 
     /// A voice's knobs for a note that says `knobs`: the lane's own where it says none, computed
     /// as the lane computes them, so a plain note sounds exactly as it always did.
-    fn knobs(&self, knobs: &AcidKnobs) -> (f64, f64, f64, f64, f64, f64) {
+    fn knobs(&self, knobs: &AcidKnobs) -> (f64, f64, f64, f64, f64, f64, f64) {
         if knobs.is_plain() {
-            return (self.params.accent, self.log_cutoff, self.params.env_mod, self.k, self.comp, self.drive);
+            return (self.params.accent, self.log_cutoff, self.params.env_mod, self.k, self.comp, self.drive, self.params.tone);
         }
         let p = self.params.with(knobs);
         let k = K_MAX * p.resonance.clamp(0.0, 1.0);
         let drive = DRIVE * (1.0 + DRIVE_MAX * p.drive.clamp(0.0, 1.0));
-        (p.accent, libm::log2(p.cutoff.max(FC_MIN)), p.env_mod, k, 1.0 + COMP * k, drive)
+        (p.accent, libm::log2(p.cutoff.max(FC_MIN)), p.env_mod, k, 1.0 + COMP * k, drive, p.tone.clamp(0.0, 1.0))
     }
 
     fn play(&mut self, note: i64, vel: f64, gate: u32, e: &NoteExpr, decay_move: f64) -> usize {
-        let (accent, log_cutoff, env_mod, kk, comp, drive) = self.knobs(&e.acid);
+        let (accent, log_cutoff, env_mod, kk, comp, drive, tone) = self.knobs(&e.acid);
         let acc = accent_of(vel) * accent.clamp(0.0, 1.0);
         let w = (vel / 127.0).clamp(0.0, 1.0);
-        let peak = w * (1.0 + ACCENT_GAIN * acc);
+        let peak = w * (1.0 + ACCENT_GAIN * acc) * e.gain();
         let to = log_rate(note, self.inv_sr);
         let k = if let Some(lv) = self.slides_from(e.glide_ms) {
             // the envelopes go on; the pitch glides, most of the way in the slide's time
@@ -401,7 +415,7 @@ impl AcidLane {
             v.peak = peak;
             v.acc = v.acc.max(acc);
             v.gate = gate;
-            (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive) = (log_cutoff, env_mod, kk, comp, drive);
+            (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive, v.tone) = (log_cutoff, env_mod, kk, comp, drive, tone);
             lv
         } else {
             // one note at a time: the note before is let go, unless this one is a chord with it
@@ -445,7 +459,7 @@ impl AcidLane {
             v.acc = acc;
             v.peak = peak;
             v.gate = gate;
-            (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive) = (log_cutoff, env_mod, kk, comp, drive);
+            (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive, v.tone) = (log_cutoff, env_mod, kk, comp, drive, tone);
             k
         };
         self.last = Some(k);
@@ -494,6 +508,14 @@ impl AcidLane {
             (if ph < 0.5 { 1.0 } else { -1.0 }) + blep(ph, dt) - blep(t2, dt)
         } else {
             ph + ph - 1.0 - blep(ph, dt)
+        };
+        // the tone knob: toward a sine, the voice's harmonics taken out before the filter (the sine in phase with the
+        // waveform's own fundamental: a rising saw's is -sin, a square's +sin, so the two add and never cancel)
+        let osc = if v.tone < 1.0 {
+            let sine = libm::sin(core::f64::consts::TAU * ph);
+            v.tone * osc + (1.0 - v.tone) * if square { sine } else { -sine }
+        } else {
+            osc
         };
         // the amplifier: up to its level while the gate is open, let go after
         if v.gate > 0 {
@@ -606,7 +628,7 @@ mod tests {
     fn bounded_with_every_knob_at_its_end() {
         for square in [false, true] {
             for (res, env, cut) in [(1.0, 6.0, 12_000.0), (1.0, 0.0, 20.0), (1.0, 6.0, 20.0), (0.0, 6.0, 300.0), (0.0, 0.0, 12_000.0)] {
-                let p = AcidParams { cutoff: cut, resonance: res, env_mod: env, decay: 10.0, accent: 1.0, drive: 1.0 };
+                let p = AcidParams { cutoff: cut, resonance: res, env_mod: env, decay: 10.0, accent: 1.0, drive: 1.0, tone: 1.0 };
                 let x = line(&mut AcidLane::new(p, square, 2, SR), &workout(), 3.2);
                 assert!(x.iter().all(|v| v.is_finite()));
                 assert!(peak(&x) < 8.0, "res {res} env {env} cutoff {cut}: peak {}", peak(&x));
@@ -738,7 +760,7 @@ mod tests {
         let flat = one(AcidKnobs { env: Some(0), ..AcidKnobs::default() }, 100.0, 0.3);
         assert!(brightness(&flat) < brightness(&plain));
         // knobs a note sets to the lane's own values sound as the lane does (within rounding)
-        let same = one(AcidKnobs { cutoff_hz: 300, res: Some(72), env: Some(45), accent: Some(80), drive: Some(0) }, 100.0, 0.3);
+        let same = one(AcidKnobs { cutoff_hz: 300, res: Some(72), env: Some(45), accent: Some(80), drive: Some(0), tone: Some(100) }, 100.0, 0.3);
         let err = plain.iter().zip(&same).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
         assert!(err < 1e-6, "{err}");
     }
