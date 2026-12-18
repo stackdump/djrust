@@ -1,5 +1,5 @@
 {
- "comment": "Per-instrument synth voices for the app (InstrumentTable). Each entry overlays the instrument's wave-engine family voice. Engine params are beats' Tone.js presets (public/audio/tone-engine.js), except the acid voices (engine acid: dj's own 303-style voice, src/wave/acid.rs; acid-bass is its name and acid the same voice under beats' word for it; acid-square is its square switch; neither acid-bass nor acid-square is a beats instrument); level is calibrated by InstrumentTableTests to sit with the family voices. Sampled instruments are chosen separately, by category (categories.json, VoiceCatalog).",
+ "comment": "Per-instrument synth voices for the app (InstrumentTable). Each entry overlays the instrument's wave-engine family voice. Engine params are beats' Tone.js presets (public/audio/tone-engine.js), except the acid voices (engine acid: dj's own 303-style voice, src/wave/acid.rs; acid-bass is its name and acid the same voice under beats' word for it; acid-square is its square switch; neither acid-bass nor acid-square is a beats instrument); the resonator voices (engine resonator: dj's own physical modelling, src/wave/resonator.rs; resonator and resonator-string a Karplus-Strong string, resonator-bell, -bar and -membrane modal bodies; none is a beats instrument); level is calibrated by InstrumentTableTests to sit with the family voices. Sampled instruments are chosen separately, by category (categories.json, VoiceCatalog).",
  "instruments": {
   "bass": {
    "level": 0.31
@@ -366,6 +366,38 @@
    "maxDecay": 0.5,
    "lowpass": 5000,
    "level": 0.129
+  },
+  "resonator": {
+   "engine": "resonator",
+   "level": 0.394
+  },
+  "resonator-string": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "string"
+   },
+   "level": 0.394
+  },
+  "resonator-bell": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "bell"
+   },
+   "level": 0.167
+  },
+  "resonator-bar": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "bar"
+   },
+   "level": 0.424
+  },
+  "resonator-membrane": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "membrane"
+   },
+   "level": 0.856
   }
  }
 }

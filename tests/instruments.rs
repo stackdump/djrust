@@ -137,14 +137,15 @@ fn every_entry_is_a_beats_instrument_with_a_known_engine() {
         }
     }
     assert!(plucked().len() >= 8);
-    // dj's own voices beyond beats' instruments: the acid voice by its own name, and its square switch
-    let own = ["acid-bass", "acid-square"];
+    // dj's own voices beyond beats' instruments: the acid voice by its own name, and its square switch;
+    // the resonator voices (physical modelling)
+    let own = ["acid-bass", "acid-square", "resonator", "resonator-string", "resonator-bell", "resonator-bar", "resonator-membrane"];
     for n in table().names() {
         assert!(
             used.contains(n) || own.contains(&n),
             "{n} is an instrument beats' generator picks"
         );
-        assert!(["table", "pluck", "acid"].contains(&voice(n).engine.as_str()));
+        assert!(["table", "pluck", "acid", "resonator"].contains(&voice(n).engine.as_str()));
     }
 }
 

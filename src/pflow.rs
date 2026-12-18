@@ -217,6 +217,75 @@ pub struct NoteExpr {
     /// otherwise. Every other voice ignores them.
     #[cfg_attr(feature = "transfer", serde(default))]
     pub acid: AcidKnobs,
+    /// The resonator voice's knobs for this note (`wave::resonator`; BeatScript's `bright=`,
+    /// `structure=`, `exciter=`, `mix=` on a part; its `decay=` is [`decay_ms`](Self::decay_ms)).
+    /// Every other voice ignores them.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub res: ResKnobs,
+    /// `"offset": n` (1..959): the note sounds `n` 960ths of a step after its step's start, so a
+    /// ring whose steps do not fall on sixteenths (three against four, five against eight) is
+    /// played where it falls and not snapped (BeatScript's `cross(...)`).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub offset: u16,
+}
+
+/// What strikes a resonator: a burst of noise, or an impulse (a mallet, a pick's click).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+pub enum ResExciter {
+    #[default]
+    Noise,
+    Impulse,
+}
+
+impl ResExciter {
+    pub fn id(self) -> &'static str {
+        match self {
+            ResExciter::Noise => "noise",
+            ResExciter::Impulse => "impulse",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<ResExciter> {
+        match s {
+            "noise" => Some(ResExciter::Noise),
+            "impulse" => Some(ResExciter::Impulse),
+            _ => None,
+        }
+    }
+}
+
+/// A note's own settings of the resonator voice's knobs (`"bright"`, `"structure"`, `"mix"`
+/// 0..100; `"exciter"` `"noise"` or `"impulse"`). Unset is the voice's own setting. Written to a
+/// binding only where set, so a document without them keeps its canonical text and CID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+pub struct ResKnobs {
+    pub bright: Option<u8>,
+    pub structure: Option<u8>,
+    pub exciter: Option<ResExciter>,
+    pub mix: Option<u8>,
+}
+
+impl ResKnobs {
+    pub fn is_plain(&self) -> bool {
+        *self == ResKnobs::default()
+    }
+
+    fn from_json(m: &JsonValue) -> ResKnobs {
+        let pct = |k: &str| m.get(k).and_then(JsonValue::as_f64).filter(|v| v.is_finite()).map(|v| libm::round(v).clamp(0.0, 100.0) as u8);
+        ResKnobs { bright: pct("bright"), structure: pct("structure"), exciter: m.get("exciter").and_then(JsonValue::as_str).and_then(ResExciter::from_id), mix: pct("mix") }
+    }
+
+    fn write(&self, midi: &mut JsonObject) {
+        for (k, v) in [("bright", self.bright), ("structure", self.structure), ("mix", self.mix)] {
+            if let Some(v) = v {
+                midi.set(k, JsonValue::int(i64::from(v)));
+            }
+        }
+        if let Some(e) = self.exciter {
+            midi.set("exciter", JsonValue::str(e.id()));
+        }
+    }
 }
 
 /// A note's own settings of the acid voice's knobs (`"cutoff"` Hz; `"res"`, `"env"`, `"accent"`,
@@ -280,6 +349,9 @@ pub const FLAM_MS: f64 = 22.0;
 pub const FLAM_GRACE: f64 = 0.45;
 /// The most a `ratchet` divides a step into.
 pub const MAX_RATCHET: u8 = 8;
+/// What a note's `offset` counts a step in: 960ths (so thirds, fifths, sixths and eighths of a
+/// step are exact).
+pub const OFFSET_DIVS: u16 = 960;
 
 impl NoteExpr {
     pub fn is_plain(&self) -> bool {
@@ -306,6 +378,8 @@ impl NoteExpr {
             flam: m.get("flam").is_some_and(JsonValue::is_truthy),
             slide: m.get("slide").is_some_and(JsonValue::is_truthy),
             acid: AcidKnobs::from_json(m),
+            res: ResKnobs::from_json(m),
+            offset: num("offset", f64::from(OFFSET_DIVS - 1)) as u16,
         }
     }
 
@@ -330,6 +404,10 @@ impl NoteExpr {
             midi.set("slide", JsonValue::Bool(true));
         }
         self.acid.write(midi);
+        self.res.write(midi);
+        if self.offset > 0 {
+            midi.set("offset", JsonValue::int(i64::from(self.offset)));
+        }
     }
 }
 
