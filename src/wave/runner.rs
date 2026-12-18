@@ -4255,14 +4255,19 @@ impl WaveRunner {
     }
 
     /// Install a prepared project: immediately when stopped, at the next bar when playing.
-    /// With `WaveOptions::bar_line_swap`, the same song prepared again (a kit or sound chosen,
-    /// `track_serial` equal) for a playing project that has not played a step yet (it was
-    /// installed, or started, and its first tick has not come) goes in at once too: waiting for
-    /// the bar line would play the first bar and then that bar again from the top.
+    /// With `WaveOptions::bar_line_swap`, the same song prepared again from the same tick (a kit
+    /// or sound chosen, `track_serial` and the start equal) for a playing project that has not
+    /// played a step yet (it was installed, or started, and its first tick has not come) goes in
+    /// at once too: waiting for the bar line would play the first bar and then that bar again from
+    /// the top. Prepared from another tick (the next bar line, `next_bar_tick`: a retarget that
+    /// reached the deck after the project went in but before its first step, as a worker's does)
+    /// it waits for the bar line like any other: going in at once would skip the bar.
     pub fn load_prepared(&mut self, next: WaveProject) {
         let at_once = self.unplayed
             && next.bar_line_swap
-            && self.current.as_ref().is_some_and(|c| c.track_serial == next.track_serial);
+            && self.current.as_ref().is_some_and(|c| {
+                c.track_serial == next.track_serial && c.graph.tick == next.graph.tick
+            });
         if self.playing && self.current.is_some() && !at_once {
             if let Some(old) = self.pending.replace(next) {
                 self.retire(old);

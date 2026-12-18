@@ -163,6 +163,39 @@ fn a_song_prepared_again_before_its_first_step_goes_in_at_once() {
     assert_eq!(s[0].2, 1, "from its first step");
 }
 
+/// The booth's section change with a `kit=` (2026-12-18, djrust b35d918): the section goes in at the bar line, and
+/// the retarget its kit makes reaches the deck on a worker after that but before the section's first step. Prepared
+/// from the next bar line (`next_bar_tick`), it must wait for that bar line: going in at once skipped the section's
+/// first bar, so every section after the first was a bar short and the runtime's clock a bar ahead.
+#[test]
+fn a_song_carried_on_from_the_next_bar_waits_for_it_even_before_the_first_step() {
+    let o = opts(true);
+    let p = project("techno", 42.0);
+    let mut r = playing(&p, &o);
+    let mut f = run(&mut r, 0, 50); // into the first bar
+    let section = WaveRunner::prepare(&p, SR, &o, 0);
+    let (g, serial) = (section.generation, section.track_serial);
+    r.load_prepared(section);
+    // until the section has gone in at the bar line, before its first step (a step is ~20 blocks)
+    while r.generation() != g {
+        f = run(&mut r, f, 1);
+    }
+    let tick = r.graph().map(|x| x.tick).unwrap();
+    assert_eq!(tick, 0, "the section has not played a step");
+    let from = djrust::deck::perform::next_bar_tick(tick);
+    let again = WaveRunner::prepare_serial(&p, SR, &o, from, Some(serial));
+    let g2 = again.generation;
+    r.load_prepared(again);
+    run(&mut r, f, 1600);
+    let s = steps(&mut r);
+    assert_no_gap(&s, spt(&p));
+    let first_bar: Vec<i32> = s.iter().filter(|x| x.1 == g).map(|x| x.2).collect();
+    assert_eq!(first_bar, (1..=16).collect::<Vec<i32>>(), "the section's first bar plays whole");
+    let k = s.iter().position(|x| x.1 == g2).expect("the carried-on project played");
+    assert_eq!(s[k].2, (from + 1) as i32, "it plays on from the bar line's step");
+    assert_eq!(((s[k].0 as f64) / spt(&p)).round() as i64 % 16, 0, "on a bar line");
+}
+
 #[test]
 fn swifts_hand_over_takes_the_swap_tick() {
     let o = opts(false);
