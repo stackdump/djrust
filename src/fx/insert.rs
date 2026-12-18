@@ -1,5 +1,8 @@
 //! Insert effects: a small fixed chain on one strip (a deck, an input strip or the master),
-//! filter -> crush -> delay -> reverb, each with an on switch, its own knobs and a wet/dry mix.
+//! filter -> resonator -> crush -> delay -> reverb, each with an on switch, its own knobs and a
+//! wet/dry mix. The resonator is a tuned body (a string, a bell, a bar, a membrane:
+//! [`crate::wave::resonator::DrivenResonator`]) that the strip's own audio rings, so a drum or a
+//! vocal stem sings at a pitch.
 //!
 //! Every knob is 0...1 (see [`InsertParam`] for what each maps to, [`InsertParam::display`] for
 //! the words a panel shows). The chain is built on the main thread ([`InsertChain::new`]
@@ -27,6 +30,7 @@ use super::master_chain::{crush_quantize, crush_step};
 use super::strip_reverb::{decay_seconds, RETURN_BASE, RETURN_EXPONENT};
 use crate::json::{JsonObject, JsonValue};
 use crate::musicality::space::{FdnReverb, SpaceSpec};
+use crate::wave::resonator::DrivenResonator;
 
 /// A knob's one-pole smoothing time constant.
 pub const SMOOTH_SECONDS: f64 = 0.02;
@@ -67,11 +71,12 @@ pub enum InsertKind {
     Crush,
     Delay,
     Reverb,
+    Resonator,
 }
 
 impl InsertKind {
-    pub const ALL: [InsertKind; 4] =
-        [InsertKind::Filter, InsertKind::Crush, InsertKind::Delay, InsertKind::Reverb];
+    pub const ALL: [InsertKind; 5] =
+        [InsertKind::Filter, InsertKind::Crush, InsertKind::Delay, InsertKind::Reverb, InsertKind::Resonator];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -79,6 +84,7 @@ impl InsertKind {
             InsertKind::Crush => "crush",
             InsertKind::Delay => "delay",
             InsertKind::Reverb => "reverb",
+            InsertKind::Resonator => "resonator",
         }
     }
 
@@ -88,6 +94,7 @@ impl InsertKind {
             InsertKind::Crush => "Bitcrush",
             InsertKind::Delay => "Delay",
             InsertKind::Reverb => "Reverb",
+            InsertKind::Resonator => "Resonator",
         }
     }
 
@@ -103,6 +110,7 @@ impl InsertKind {
             InsertKind::Crush => &[CrushBits, CrushRate, CrushMix],
             InsertKind::Delay => &[DelayTime, DelayFeedback, DelayTone, DelaySpread, DelayMix],
             InsertKind::Reverb => &[ReverbSize, ReverbTone, ReverbMix],
+            InsertKind::Resonator => &[ResonatorPitch, ResonatorModel, ResonatorDecay, ResonatorBright, ResonatorMix],
         }
     }
 }
@@ -134,10 +142,22 @@ pub enum InsertParam {
     /// The room's damping, dark to bright.
     ReverbTone,
     ReverbMix,
+    /// The body's pitch: MIDI note 24 (C1) to 96 (C7), a semitone every 1/72.
+    ResonatorPitch,
+    /// The body ([`RESONATOR_MODELS`]: string, bell, bar, membrane; the knob picks the nearest).
+    ResonatorModel,
+    /// Its ring, 0.05 s to 8 s to fall 60 dB.
+    ResonatorDecay,
+    /// How long its high partials ring, dark to bright.
+    ResonatorBright,
+    ResonatorMix,
 }
 
+/// The resonator insert's bodies, in knob order.
+pub const RESONATOR_MODELS: [crate::wave::resonator::Model; 4] = crate::wave::resonator::Model::ALL;
+
 impl InsertParam {
-    pub const ALL: [InsertParam; 14] = [
+    pub const ALL: [InsertParam; 19] = [
         InsertParam::FilterSweep,
         InsertParam::FilterRes,
         InsertParam::FilterMix,
@@ -152,8 +172,13 @@ impl InsertParam {
         InsertParam::ReverbSize,
         InsertParam::ReverbTone,
         InsertParam::ReverbMix,
+        InsertParam::ResonatorPitch,
+        InsertParam::ResonatorModel,
+        InsertParam::ResonatorDecay,
+        InsertParam::ResonatorBright,
+        InsertParam::ResonatorMix,
     ];
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 19;
 
     pub fn index(self) -> usize {
         self as usize
@@ -166,6 +191,7 @@ impl InsertParam {
             CrushBits | CrushRate | CrushMix => InsertKind::Crush,
             DelayTime | DelayFeedback | DelayTone | DelaySpread | DelayMix => InsertKind::Delay,
             ReverbSize | ReverbTone | ReverbMix => InsertKind::Reverb,
+            ResonatorPitch | ResonatorModel | ResonatorDecay | ResonatorBright | ResonatorMix => InsertKind::Resonator,
         }
     }
 
@@ -187,6 +213,11 @@ impl InsertParam {
             ReverbSize => "reverb.size",
             ReverbTone => "reverb.tone",
             ReverbMix => "reverb.mix",
+            ResonatorPitch => "resonator.pitch",
+            ResonatorModel => "resonator.model",
+            ResonatorDecay => "resonator.decay",
+            ResonatorBright => "resonator.bright",
+            ResonatorMix => "resonator.mix",
         }
     }
 
@@ -206,7 +237,11 @@ impl InsertParam {
             DelayTone | ReverbTone => "Tone",
             DelaySpread => "Ping-pong",
             ReverbSize => "Size",
-            FilterMix | CrushMix | DelayMix | ReverbMix => "Wet",
+            ResonatorPitch => "Pitch",
+            ResonatorModel => "Body",
+            ResonatorDecay => "Decay",
+            ResonatorBright => "Bright",
+            FilterMix | CrushMix | DelayMix | ReverbMix | ResonatorMix => "Wet",
         }
     }
 
@@ -228,6 +263,11 @@ impl InsertParam {
             ReverbSize => 0.5,
             ReverbTone => 0.5,
             ReverbMix => 0.3,
+            ResonatorPitch => resonator_pitch_knob(48.0),
+            ResonatorModel => 0.0,
+            ResonatorDecay => 0.5,
+            ResonatorBright => 0.5,
+            ResonatorMix => 0.5,
         }
     }
 
@@ -235,6 +275,7 @@ impl InsertParam {
     pub fn steps(self) -> u32 {
         match self {
             InsertParam::DelayTime => DIVISIONS.len() as u32,
+            InsertParam::ResonatorModel => RESONATOR_MODELS.len() as u32,
             _ => 0,
         }
     }
@@ -256,6 +297,9 @@ impl InsertParam {
             DelayFeedback => format!("{:.0} %", delay_feedback(v) * 100.0),
             DelayTone => hz(delay_tone_hz(v)),
             ReverbSize => format!("{:.1} s", decay_seconds(v)),
+            ResonatorPitch => note_name(resonator_note(v)),
+            ResonatorModel => String::from(RESONATOR_MODELS[resonator_model_of(v)].id()),
+            ResonatorDecay => format!("{:.2} s", resonator_decay_s(v)),
             _ => format!("{:.0} %", v * 100.0),
         }
     }
@@ -302,6 +346,38 @@ pub fn sweep_corners(v: f64) -> (Option<f64>, Option<f64>) {
     } else {
         (None, None)
     }
+}
+
+/// The resonator's pitch knob: MIDI note (fractional) for a knob value.
+pub fn resonator_note(v: f64) -> f64 {
+    24.0 + 72.0 * clamp01(v)
+}
+/// The knob value for MIDI note `note` (24..96).
+pub fn resonator_pitch_knob(note: f64) -> f64 {
+    clamp01((note - 24.0) / 72.0)
+}
+/// The body a model knob value picks.
+pub fn resonator_model_of(v: f64) -> usize {
+    let n = RESONATOR_MODELS.len() - 1;
+    ((clamp01(v) * n as f64) + 0.5) as usize
+}
+/// The knob value of body `i`.
+pub fn resonator_model_knob(i: usize) -> f64 {
+    i.min(RESONATOR_MODELS.len() - 1) as f64 / (RESONATOR_MODELS.len() - 1) as f64
+}
+/// The decay knob: 0.05 s to 8 s, exponential.
+pub fn resonator_decay_s(v: f64) -> f64 {
+    0.05 * pow(160.0, clamp01(v))
+}
+/// The knob value for a decay of `s` seconds.
+pub fn resonator_decay_knob(s: f64) -> f64 {
+    clamp01(libm::log(s.max(0.05) / 0.05) / libm::log(160.0))
+}
+
+fn note_name(n: f64) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let m = libm::round(n) as i64;
+    format!("{}{}", NAMES[m.rem_euclid(12) as usize], m.div_euclid(12) - 1)
 }
 
 fn res_q(v: f64) -> f64 {
@@ -752,11 +828,85 @@ impl Reverb {
     }
 }
 
+/// The resonator: a tuned body the strip's audio rings ([`DrivenResonator`]).
+struct Resonator {
+    fade: Fade,
+    mix: Smooth,
+    /// The pitch knob, smoothed (a change glides, as a retuned string).
+    pitch: Smooth,
+    model: usize,
+    decay: f64,
+    bright: f64,
+    body: DrivenResonator,
+    dirty: bool,
+    count: usize,
+    tail: usize,
+}
+
+impl Resonator {
+    fn new(sr: f64) -> Resonator {
+        let mut r = Resonator {
+            fade: Fade::new(sr),
+            mix: Smooth::new(0.5, SMOOTH_SECONDS, sr),
+            pitch: Smooth::new(resonator_pitch_knob(48.0), SMOOTH_SECONDS, sr),
+            model: 0,
+            decay: 0.5,
+            bright: 0.5,
+            body: DrivenResonator::new(sr),
+            dirty: true,
+            count: 0,
+            tail: 0,
+        };
+        r.tune();
+        r
+    }
+
+    fn tune(&mut self) {
+        let note = resonator_note(self.pitch.cur as f64);
+        let hz = 440.0 * libm::exp2((note - 69.0) / 12.0);
+        self.body.tune(RESONATOR_MODELS[self.model], hz, resonator_decay_s(self.decay), self.bright);
+        self.dirty = false;
+    }
+
+    fn process(&mut self, sr: f64, l: &mut [f32], r: &mut [f32]) {
+        if self.fade.idle() && self.tail == 0 {
+            return;
+        }
+        for i in 0..l.len() {
+            if !self.pitch.settled() {
+                self.pitch.next();
+                if self.count == 0 {
+                    self.dirty = true;
+                }
+                self.count = (self.count + 1) % COEF_EVERY;
+            }
+            if self.dirty {
+                self.tune();
+            }
+            let send = self.fade.next();
+            let mix = self.mix.next();
+            let (xl, xr) = (l[i], r[i]);
+            let (yl, yr) = self.body.tick(f64::from(xl * send), f64::from(xr * send));
+            l[i] = xl * (1.0 - mix * send) + mix * yl as f32;
+            r[i] = xr * (1.0 - mix * send) + mix * yr as f32;
+        }
+        if self.fade.idle() {
+            self.tail = self.tail.saturating_sub(l.len());
+            if self.tail == 0 {
+                self.body.reset();
+            }
+        } else {
+            // the body rings out after the send closes: two decays, 120 dB down
+            self.tail = (2.0 * resonator_decay_s(self.decay) * sr) as usize + l.len();
+        }
+    }
+}
+
 /// The settings of one chain: the switches and the knobs. What the main thread keeps, persists
 /// and restores; [`InsertChain::apply`] makes a chain match one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InsertSettings {
-    pub on: [bool; 4],
+    pub on: [bool; 5],
     pub values: [f64; InsertParam::COUNT],
 }
 
@@ -766,7 +916,7 @@ impl Default for InsertSettings {
         for p in InsertParam::ALL {
             values[p.index()] = p.default_value();
         }
-        InsertSettings { on: [false; 4], values }
+        InsertSettings { on: [false; 5], values }
     }
 }
 
@@ -829,6 +979,7 @@ pub struct InsertChain {
     crush: Crush,
     delay: Delay,
     reverb: Reverb,
+    resonator: Resonator,
 }
 
 impl InsertChain {
@@ -843,6 +994,7 @@ impl InsertChain {
             crush: Crush::new(sample_rate),
             delay: Delay::new(sample_rate),
             reverb: Reverb::new(sample_rate),
+            resonator: Resonator::new(sample_rate),
         };
         c.apply(&InsertSettings::default(), true);
         c
@@ -867,9 +1019,12 @@ impl InsertChain {
                 &mut self.delay.spread,
                 &mut self.delay.mix,
                 &mut self.reverb.mix,
+                &mut self.resonator.mix,
+                &mut self.resonator.pitch,
             ] {
                 sm.cur = sm.target;
             }
+            self.resonator.dirty = true;
             self.filter.coefs(self.sample_rate);
             let t = self.delay.queued.take().or(self.delay.next.take()).unwrap_or(self.delay.time.target);
             self.delay.time.cur = t;
@@ -892,6 +1047,7 @@ impl InsertChain {
                 self.delay.fade.on = on
             }
             InsertKind::Reverb => self.reverb.fade.on = on,
+            InsertKind::Resonator => self.resonator.fade.on = on,
         }
     }
 
@@ -924,6 +1080,20 @@ impl InsertChain {
                 self.reverb.dirty = true;
             }
             ReverbMix => self.reverb.mix.target = v as f32,
+            ResonatorPitch => self.resonator.pitch.target = v as f32,
+            ResonatorModel => {
+                self.resonator.model = resonator_model_of(v);
+                self.resonator.dirty = true;
+            }
+            ResonatorDecay => {
+                self.resonator.decay = v;
+                self.resonator.dirty = true;
+            }
+            ResonatorBright => {
+                self.resonator.bright = v;
+                self.resonator.dirty = true;
+            }
+            ResonatorMix => self.resonator.mix.target = v as f32,
         }
     }
 
@@ -955,6 +1125,8 @@ impl InsertChain {
             || self.delay.tail
             || !self.reverb.fade.idle()
             || self.reverb.tail > 0
+            || !self.resonator.fade.idle()
+            || self.resonator.tail > 0
     }
 
     /// In place, both channels the same length. Real-time safe: no allocation, no lock.
@@ -963,6 +1135,7 @@ impl InsertChain {
         let (l, r) = (&mut l[..n], &mut r[..n]);
         let sr = self.sample_rate;
         self.filter.process(sr, l, r);
+        self.resonator.process(sr, l, r);
         self.crush.process(l, r);
         self.delay.process(l, r);
         self.reverb.process(sr, l, r);
@@ -1095,5 +1268,61 @@ mod tests {
         assert!(InsertParam::FilterSweep.display(0.0).starts_with("LP 60"));
         assert!(InsertParam::FilterSweep.display(1.0).starts_with("HP 8.0 kHz"));
         assert_eq!(InsertParam::CrushBits.display(1.0), "2 bit");
+    }
+    #[test]
+    fn the_resonator_rings_a_drum_at_its_pitch_and_rings_out() {
+        // a click every quarter of a second: the body must ring at A3 (220 Hz) between the clicks
+        for model in 0..RESONATOR_MODELS.len() {
+            let mut c = InsertChain::new(SR);
+            c.set(InsertParam::ResonatorPitch, resonator_pitch_knob(57.0));
+            c.set(InsertParam::ResonatorModel, resonator_model_knob(model));
+            c.set(InsertParam::ResonatorDecay, resonator_decay_knob(1.0));
+            c.set(InsertParam::ResonatorMix, 1.0);
+            c.set_on(InsertKind::Resonator, true);
+            let n = (SR * 0.5) as usize;
+            let mut l: Vec<f32> = (0..n).map(|i| if i % 12_000 == 0 { 0.8 } else { 0.0 }).collect();
+            let mut r = l.clone();
+            for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+                c.process(a, b);
+            }
+            assert!(l.iter().all(|x| x.is_finite() && x.abs() < 4.0));
+            // the strongest bin near 220 Hz, by a DFT scan
+            let seg = &l[2_000..11_000];
+            let mut best = (0.0, 0.0);
+            let mut f = 200.0;
+            while f < 240.0 {
+                let (mut re, mut im) = (0.0f64, 0.0f64);
+                for (i, v) in seg.iter().enumerate() {
+                    let ph = 2.0 * PI * f * i as f64 / SR;
+                    re += *v as f64 * libm::cos(ph);
+                    im += *v as f64 * libm::sin(ph);
+                }
+                if re * re + im * im > best.0 {
+                    best = (re * re + im * im, f);
+                }
+                f += 0.5;
+            }
+            assert!((best.1 - 220.0).abs() < 3.0, "model {model} rings at {} Hz", best.1);
+            // switched off, the tail rings out and the chain goes idle
+            c.set_on(InsertKind::Resonator, false);
+            let mut z = vec![0.0f32; (SR * 2.5) as usize];
+            let mut z2 = z.clone();
+            for (a, b) in z.chunks_mut(256).zip(z2.chunks_mut(256)) {
+                c.process(a, b);
+            }
+            assert!(!c.is_active(), "model {model} still active");
+        }
+    }
+
+    #[test]
+    fn the_resonator_knobs_read_back_and_round_trip() {
+        assert_eq!(InsertParam::ResonatorPitch.display(resonator_pitch_knob(48.0)), "C3");
+        assert_eq!(InsertParam::ResonatorModel.display(resonator_model_knob(1)), "bell");
+        assert!((resonator_decay_s(resonator_decay_knob(1.5)) - 1.5).abs() < 1e-9);
+        let mut s = InsertSettings::default();
+        s.set_on(InsertKind::Resonator, true);
+        s.set(InsertParam::ResonatorModel, resonator_model_knob(2));
+        let back = InsertSettings::from_json(Some(&s.json()));
+        assert_eq!(back, s);
     }
 }

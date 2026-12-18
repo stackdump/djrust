@@ -1,6 +1,6 @@
 //! Insert effects on the mixer's strips and the master ([`crate::fx::insert`]): a deck ("A",
 //! "B", …), an input strip ("input:<label>") or the master ("master") each may carry one chain
-//! of filter -> crush -> delay -> reverb.
+//! of filter -> resonator -> crush -> delay -> reverb.
 //!
 //! Where each sits: a deck's after its EQ, tricks and strip reverb, before its fader, cue send
 //! and aux send (the capture tap and LOOP record still hear the deck dry); an input strip's

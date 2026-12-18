@@ -7,6 +7,8 @@
 //! - [`macros`], [`history`]: live-performance controls and the reversible clock
 //! - [`instruments`]: the per-instrument voice table beyond beats' wave engine
 //! - [`acid`]: the 303-style acid voice (`acid`, `acid-square` in that table)
+//! - [`resonator`]: the physical-modelling resonator voice (Karplus-Strong string, modal bell,
+//!   bar and membrane; `resonator-*` in that table) and the driven body the insert rings
 //! - [`fire`]: the event and tick-anchor records; [`event_ring`]: the overwrite rings the audio
 //!   thread writes them into and the readers' cursors
 //! - [`macro_mirror`], [`marking_mirror`]: the seqlock-published records the audio thread
@@ -17,6 +19,7 @@
 //! Parity is held by `tests/fixtures/js/wave.json` (written by beats' own JS).
 
 pub mod acid;
+pub mod resonator;
 pub mod event_ring;
 pub mod fire;
 pub mod for_palette;
@@ -36,6 +39,7 @@ pub mod synth;
 pub mod voice_tweak;
 
 pub use acid::{AcidLane, AcidParams};
+pub use resonator::{ResonatorLane, ResonatorParams};
 pub use event_ring::{read_events, EventCursor, LatestRing};
 pub use fire::{FireEvent, FireFlags, TickAnchor, TickAnchorFlags};
 pub use groove::{Drift, GrooveTemplate, HitRecord};

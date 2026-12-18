@@ -37,6 +37,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use super::acid::AcidLane;
+use super::resonator::ResonatorLane;
 use super::event_ring::LatestRing;
 use super::fire::{FireEvent, FireFlags, TickAnchor, TickAnchorFlags};
 use super::groove::{groove_hash, Drift, FeelTable, GrooveTemplate, HitRecord, Voice, STEPS};
@@ -583,6 +584,10 @@ pub struct Lane {
     /// oscillator, a ladder, two envelopes). None on any other lane.
     #[cfg_attr(feature = "transfer", serde(default))]
     acid: Option<AcidLane>,
+    /// The `"resonator"` engine (`wave::resonator`): every pooled voice is a struck or plucked
+    /// body of its own. None on any other lane.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    resonator: Option<ResonatorLane>,
     dl: Vec<f32>,
     dmax: usize,
     dw: Vec<usize>,
@@ -899,6 +904,7 @@ impl Lane {
             is_pluck: false,
             formant: None,
             acid: None,
+            resonator: None,
             dl: Vec::new(),
             dmax: 0,
             dw: Vec::new(),
@@ -1294,6 +1300,11 @@ impl Lane {
         self.acid.as_ref()
     }
 
+    /// Is this lane the resonator voice (the `"resonator"` engine)?
+    pub fn is_resonator(&self) -> bool {
+        self.resonator.is_some()
+    }
+
     /// The vowel a formant lane's notes without a syllable sing (None: not a formant lane).
     pub fn vowel(&self) -> Option<f64> {
         self.formant.as_ref().map(|f| f.vowel)
@@ -1367,6 +1378,9 @@ impl Lane {
         if let Some(a) = self.acid.as_mut() {
             a.silence();
         }
+        if let Some(r) = self.resonator.as_mut() {
+            r.silence();
+        }
     }
 }
 
@@ -1432,6 +1446,9 @@ fn tonal_lane(voice: &VoiceSpec, sr: f64, poly: usize, caches: &mut Caches, seed
         let params = voice.acid.unwrap_or_default();
         lane.acid = Some(AcidLane::new(params, voice.wave == "square", poly, sr));
     }
+    if voice.engine == "resonator" {
+        lane.resonator = Some(ResonatorLane::new(voice.resonator.unwrap_or_default(), poly, sr));
+    }
     lane.vib_inc = voice.vibrato_rate / sr;
     if !lane.is_pluck {
         // every wavetable lane can sweep (the sound panel turns it on live): its multipliers,
@@ -1479,8 +1496,8 @@ fn tonal_lane(voice: &VoiceSpec, sr: f64, poly: usize, caches: &mut Caches, seed
 /// `.subtractive`: give a saw / square lane its band-limited tables and filter envelope
 /// (`shapeVoice`; the tables are `MipTables::shared`).
 pub(super) fn shape_voice(lane: &mut Lane, group: &str, plucked: &BTreeSet<String>, sr: f64) {
-    // (the acid voice has a filter of its own)
-    if lane.is_pluck || lane.formant.is_some() || lane.acid.is_some() {
+    // (the acid voice has a filter of its own; a resonator's body is its tone)
+    if lane.is_pluck || lane.formant.is_some() || lane.acid.is_some() || lane.resonator.is_some() {
         return;
     }
     let Some(f) = FilterEnvelope::for_voice(&lane.voice, group, plucked) else {
@@ -1508,7 +1525,7 @@ pub(super) fn shape_voice(lane: &mut Lane, group: &str, plucked: &BTreeSet<Strin
 /// when the pair is unfiltered (a filtered pair shares one filter: its difference would not be)
 /// (`detune`).
 pub(super) fn detune(lane: &mut Lane, group: &str, wide: bool, design: &VoiceDesign, sr: f64) {
-    if lane.is_pluck || lane.formant.is_some() || lane.acid.is_some() {
+    if lane.is_pluck || lane.formant.is_some() || lane.acid.is_some() || lane.resonator.is_some() {
         return;
     }
     let Some(c) = Unison::cents(&lane.voice, group) else {
@@ -1536,7 +1553,7 @@ pub(super) fn detune(lane: &mut Lane, group: &str, wide: bool, design: &VoiceDes
 /// `.subOctave`: give a synth bass lane a sine per voice an octave down (`addSubOctave`).
 pub(super) fn add_sub_octave(lane: &mut Lane, sr: f64) {
     // (the acid voice takes it too, under its filter: the genre wants a sine under its bass)
-    if !lane.is_tonal || lane.is_pluck || lane.formant.is_some() {
+    if !lane.is_tonal || lane.is_pluck || lane.formant.is_some() || lane.resonator.is_some() {
         return;
     }
     lane.sub_phase = vec![0.0; lane.poly];
@@ -2747,6 +2764,16 @@ fn trigger(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_x: f6
 #[allow(clippy::too_many_arguments)]
 fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_x: f64, e: NoteExpr) {
     lane.active = true;
+    // the resonator voice: a body struck at the note's pitch, ringing out by its decay
+    if let Some(r) = lane.resonator.as_mut() {
+        let v = r.strike(note, libm::round(w * 127.0).max(1.0), e.decay_ms, &e.res);
+        lane.last_voice = Some(v);
+        if !lane.voice_spread.is_empty() {
+            let width = (((note - 52) as f64) / 15.0).clamp(0.0, 1.0);
+            lane.voice_pan[v] = lane.pan + lane.voice_spread[v] * width;
+        }
+        return;
+    }
     // the acid voice: an accent in the velocity, a slide on the note's glide, one note at a time
     if let Some(a) = lane.acid.as_mut() {
         let dur = if dur_ms > 0.0 { dur_ms } else { 100.0 };
@@ -3290,7 +3317,21 @@ fn lane_sample(lanes: &mut [Lane], li: usize, sr: f64, mix: &mut Mix) {
         lane.vib_phase = vp;
         vib = 1.0 + lane.vib_depth * libm::sin(TAU * vp);
     }
-    if let Some(a) = lane.acid.as_mut() {
+    if let Some(r) = lane.resonator.as_mut() {
+        // the resonator voice: each voice its own body
+        for k in 0..r.voices.len() {
+            if r.voices[k].silent() {
+                continue;
+            }
+            live = true;
+            env_sum += r.voices[k].level();
+            let y = r.sample(k);
+            out += y;
+            if spread {
+                side += y * lane.voice_pan[k];
+            }
+        }
+    } else if let Some(a) = lane.acid.as_mut() {
         // the acid voice: each voice its own oscillator, ladder and envelopes
         a.advance();
         live = a.sweeping();
@@ -4850,6 +4891,12 @@ impl WaveRunner {
             return;
         }
         lane.active = true;
+        if let Some(r) = lane.resonator.as_mut() {
+            let v = r.hold(note, velocity.clamp(1, 127) as f64);
+            lane.hold[v] = true;
+            lane.held_note[v] = note;
+            return;
+        }
         if let Some(a) = lane.acid.as_mut() {
             // a key played while another is held slides from it
             let v = a.hold(note, velocity.clamp(1, 127) as f64);
@@ -4895,6 +4942,9 @@ impl WaveRunner {
         if let Some(a) = lane.acid.as_mut() {
             a.release(note);
         }
+        if let Some(r) = lane.resonator.as_mut() {
+            r.release(note);
+        }
         for k in 0..lane.poly {
             if lane.hold[k] && lane.held_note[k] == note {
                 lane.hold[k] = false;
@@ -4914,6 +4964,9 @@ impl WaveRunner {
         let slot = lane.sample_slot;
         if let Some(a) = lane.acid.as_mut() {
             a.release_all();
+        }
+        if let Some(r) = lane.resonator.as_mut() {
+            r.release_all();
         }
         for k in 0..lane.poly {
             lane.hold[k] = false;
@@ -5055,10 +5108,11 @@ impl WaveRunner {
                     }
                     let note = played_note(harmony.as_ref(), &lanes[li], n, t, ctx.step);
                     let e = n.expr.get(t).copied().unwrap_or_default();
-                    if e.ratchet >= 2 || e.flam {
-                        // A ratchet or a flam: its strikes, each an offset (samples from the step,
-                        // the groove's delay in it) and a velocity. The first may sound now; the
-                        // rest wait with the groove's held notes.
+                    if e.ratchet >= 2 || e.flam || e.offset > 0 {
+                        // A ratchet, a flam or an offset (a cross-rhythm's note between the
+                        // sixteenths): its strikes, each an offset (samples from the step, the
+                        // groove's delay in it) and a velocity. The first may sound now; the rest
+                        // wait with the groove's held notes.
                         let (base, vel) = if groove {
                             let (delay_ms, vel) = ctx.timing(lanes[li].is_tonal, n, t, note);
                             (delay_ms / 1000.0 * sr, vel)
@@ -5067,11 +5121,12 @@ impl WaveRunner {
                         };
                         let mut plan = [(0.0f64, 0i64); 1 + crate::pflow::MAX_RATCHET as usize];
                         let mut count = 0;
-                        let mut main = base;
+                        // a note between the sixteenths sounds that far into its step
+                        let mut main = base + f64::from(e.offset) / f64::from(crate::pflow::OFFSET_DIVS) * spt;
                         if e.flam {
-                            plan[count] = (base, (libm::round(vel as f64 * FLAM_GRACE) as i64).max(1));
+                            plan[count] = (main, (libm::round(vel as f64 * FLAM_GRACE) as i64).max(1));
                             count += 1;
-                            main = base + FLAM_MS / 1000.0 * sr;
+                            main += FLAM_MS / 1000.0 * sr;
                         }
                         let r = usize::from(e.ratchet.max(1));
                         for k in 0..r {

@@ -61,7 +61,8 @@ pub struct VoiceSpec {
     pub max_decay: f64,
     // beyond beats
     /// "table" (wavetable) | "pluck" (Karplus-Strong string, as Tone's PluckSynth) | "formant"
-    /// (a sung voice, `fx::formant`) | "acid" (a 303-style voice, `wave::acid`).
+    /// (a sung voice, `fx::formant`) | "acid" (a 303-style voice, `wave::acid`) | "resonator"
+    /// (physical modelling, `wave::resonator`).
     pub engine: String,
     /// pluck: noise burst length in periods of the note.
     pub attack_noise: f64,
@@ -90,6 +91,11 @@ pub struct VoiceSpec {
     /// entry (its defaults) or an `"acid"` overlay object. None on every other voice.
     #[cfg_attr(feature = "transfer", serde(default))]
     pub acid: Option<super::acid::AcidParams>,
+    /// The `"resonator"` engine's knobs (`wave::resonator`, physical modelling): set by an
+    /// `"engine": "resonator"` entry (a string's defaults) or a `"resonator"` overlay object
+    /// (`"model": "bell"` and the rest). None on every other voice.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub resonator: Option<super::resonator::ResonatorParams>,
 }
 
 impl VoiceSpec {
@@ -127,6 +133,7 @@ impl VoiceSpec {
             pitch_time: 0.0,
             formant: None,
             acid: None,
+            resonator: None,
         }
     }
 
@@ -244,6 +251,14 @@ impl VoiceSpec {
         if let Some(a) = v.get("acid").filter(|a| a.as_object().is_some()) {
             self.acid = Some(super::acid::AcidParams::from_json(a, self.acid.unwrap_or_default()));
             self.engine = "acid".into();
+        }
+        // `"engine": "resonator"` plays a plucked string; a `"resonator"` object sets the body and its knobs
+        if self.engine == "resonator" && self.resonator.is_none() {
+            self.resonator = Some(super::resonator::ResonatorParams::default());
+        }
+        if let Some(r) = v.get("resonator").filter(|r| r.as_object().is_some()) {
+            self.resonator = Some(super::resonator::ResonatorParams::from_json(r, self.resonator.unwrap_or_default()));
+            self.engine = "resonator".into();
         }
         if let Some(p) = v
             .get("voicePreset")
