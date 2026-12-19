@@ -6,7 +6,8 @@ djhost and `djctl btw render` drive) and the Android/iOS FFI all play the same s
 
 ```text
 decks -> mix bus -> aux return -> master tricks -> master inserts -> post chain
-      -> MASTER BUS: trim -> glue compressor -> loudness -> true-peak limiter
+      -> MASTER BUS: colour (tape -> tone -> noise) -> trim -> glue compressor -> loudness
+                     -> true-peak limiter
       -> master level -> meters, taps, output
 ```
 
@@ -21,6 +22,9 @@ side is `host::deck::master_bus`.
 | glue compressor | `comp` (amount) | 0 .. 1, `"on"` = 0.5, `"off"` = 0 | off |
 | loudness | `loudness` (LUFS target) | -30 .. -6, or `"off"` | **off** |
 | true-peak limiter | `limit` (dBTP ceiling) | -12 .. 0, or `"off"` | **on at -1 dBTP** |
+| colour: tape | `tape` (amount) | 0 .. 1, `"off"` = 0 | off |
+| colour: tone | `tone` (tilt) | -1 (dark) .. 1 (bright), `"dark"` = -0.5, `"bright"` = 0.5, `"flat"` = 0 | flat |
+| colour: noise | `noise` (amount) | 0 .. 1, `"off"` = 0 | off |
 
 - **Trim** moves to each new value along a 20 ms line, so stepped values and ramps sent value
   by value have no zipper noise. It lands on the exact value it was given.
@@ -36,6 +40,29 @@ side is `host::deck::master_bus`.
   lookahead delays the master by 84 frames (1.75 ms at 48 kHz) while it is on. Switching it
   crossfades with the dry signal over 10 ms.
 
+### Colour: a mix's standing character
+
+The colour stages (`fx::bus_color`) come first on the bus, before the trim, so the compressor,
+the loudness stage and the limiter see what they did. They are the "smear" a cover or a tape
+machine puts on a mix: always on while they are set, not a trick fired on a bar.
+
+- **Tape**: an asymmetric soft clipper with unity small-signal gain,
+  `y = (tanh(d (x + b)) - tanh(d b)) / (d (1 - tanh^2(d b)))`, drive `d = 4 tape`, bias
+  `b = 0.15 tape` (even harmonics; a 10 Hz DC blocker takes the DC it leaves), then a one-pole
+  lowpass from 20 kHz (tape 0) to 8 kHz (tape 1) that rounds transients. A quiet signal keeps its
+  level; a 0.5 peak comes out about 1 dB down at 0.3 and 6 dB down at 1. No make-up gain.
+- **Tone**: a tilt around 800 Hz, the highs up and the lows down by `4 x tone` dB each (8 dB of
+  tilt at either end); below 0 also a one-pole lowpass from 20 kHz (0) to 6 kHz (-1).
+- **Noise**: a hiss bed at `-84 + 48 x noise` dBFS RMS a channel (-60 at 0.5), white above a
+  500 Hz highpass, the channels uncorrelated. It is a hash of the frames since the stage last
+  switched on, not a random source, so every player makes the same hiss for the same lines.
+
+Each knob glides (20 ms one-pole) and each stage crossfades itself in and out, so steps and
+ramps have no zipper noise or click. At 0 a stage is bit-transparent and forgets its filters'
+state, so it starts the same way on every player the next time it is set. In a stem's replay
+pass (below) the tone applies (it is linear, so the parts still add up to it); the tape and the
+hiss do not, so stems add up to the master less the tape's harmonics and the hiss.
+
 The master level comes after the bus and can only turn the master down (it is clamped to at
 most 1), so the ceiling holds at the output.
 
@@ -45,7 +72,7 @@ the glides have settled the bus returns without touching a sample.
 ## Control
 
 - Live op `master_bus` (`Engine::apply_live_op("master_bus", …)`, `Dj.live_op` in WASM, the control
-  socket): the keys `trim`, `comp`, `loudness` and `limit` change only what they name, and
+  socket): the keys `trim`, `comp`, `loudness`, `limit`, `tape`, `tone` and `noise` change only what they name, and
   `reset: true` restores the defaults first. It is traced into the action log and the
   journal, so a replay or an offline render plays it. When an arrangement's start differs
   from the default, the start carries it as one `master_bus` op, inside the snapshot's `post`
