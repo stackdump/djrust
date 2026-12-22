@@ -249,7 +249,8 @@ impl Engine {
 
     /// `Deck.setKit` (`DeckAction.setKit`): play the drums on `kit` (None = the synth kit): the
     /// song keeps its place and swaps at the next bar, its source gains the `tracks` override
-    /// so a favorite or share keeps the kit. A kit not installed here plays the synth kit.
+    /// so a favorite or share keeps the kit. One of beats' synth kits (`drums-808`) plays its own
+    /// drum voices; a sampled kit not installed here plays the synth kit.
     pub fn set_kit(&mut self, deck: &str, kit: Option<&str>) {
         let Some(mut project) = self
             .deck(deck)

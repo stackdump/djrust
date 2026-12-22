@@ -52,8 +52,8 @@ use super::net::{CompiledNet, WaveGraph};
 use super::part_levels::own_part_level_db;
 use super::rests::{Class, Cursor, Entry, MixOutTail, RestSchedule};
 use super::synth::{
-    biquad, build_table, drum_kind, drum_voice, is_drum_channel, noise_seed, tonal_voice,
-    tone_distortion, VoiceSpec, BUTTERWORTH_Q, PPQ, WAVE_TABLE_SIZE,
+    biquad, build_table, drum_kind, drum_voice, is_drum_channel, is_synth_drum_kit, noise_seed,
+    tonal_voice, tone_distortion, VoiceSpec, BUTTERWORTH_Q, PPQ, WAVE_TABLE_SIZE,
 };
 use super::voice_tweak::{VoiceLaneParams, VoiceSetting};
 use crate::json::{js_round, JsonValue};
@@ -2118,6 +2118,12 @@ fn build_lanes(
         (Some(bank), Some(_)) => drum_kit_source(geometry.unwrap_or(&g.project), bank.as_ref()),
         _ => None,
     };
+    // ... or one of beats' synth kits by name (`setKit drums-808`): no bank has it, the drum
+    // voices do
+    let synth_kit = match opts.instruments {
+        Some(_) => synth_kit_pick(geometry.unwrap_or(&g.project)),
+        None => None,
+    };
     for ni in 0..g.nets.len() {
         if g.nets[ni].bundle.role == "control"
             && !(voice_fills && g.nets[ni].id.starts_with("fill-"))
@@ -2196,7 +2202,7 @@ fn build_lanes(
                     let mut voice = if brushed {
                         Brush::voice()
                     } else {
-                        drum_voice(&key, &tr.instrument)
+                        drum_voice(&key, synth_kit.as_deref().unwrap_or(&tr.instrument))
                     };
                     if key == "kick" {
                         if let Some(hz) = kick_hz {
@@ -2659,6 +2665,20 @@ fn drum_kit_source(project: &Project, bank: &dyn SamplerSlots) -> Option<Sampler
         }
     }
     None
+}
+
+/// The synth kit a project's drums are set to play: the same `Track.kit` as [`drum_kit_source`]
+/// reads, when it names one of beats' synth kits (`drums-808`, or `synth:drums-808` as a role
+/// option spells it) rather than an installed bank's. None = no pick, or a sampled one: each net's
+/// own instrument is its kit.
+fn synth_kit_pick(project: &Project) -> Option<String> {
+    let (_, nb) = project
+        .nets
+        .iter()
+        .find(|(_, nb)| nb.role != "control" && is_drum_channel(nb.track.channel))?;
+    let pick = nb.track.kit.as_deref()?;
+    let name = crate::sound::synth_name(pick).unwrap_or(pick);
+    is_synth_drum_kit(name).then(|| String::from(name))
 }
 
 /// Play a drum lane's hits on the kit (its kind's GM key), when the kit loads in the deck's bank;
