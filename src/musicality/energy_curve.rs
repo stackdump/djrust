@@ -11,7 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::musicality::loudness::Loudness;
+use crate::musicality::loudness::{Loudness, ProbeVoices};
 use crate::pflow::Project;
 
 /// Sections that build into the next one.
@@ -45,19 +45,21 @@ impl EnergyCurve {
     /// set against what it already plays: each section is probed (`Loudness::measure`) and
     /// given the gain that puts it `SPAN_DB × (1 − energy)` under the most energetic one.
     pub fn new(project: &Project) -> Option<EnergyCurve> {
-        Self::new_on(None, project)
+        Self::new_on(ProbeVoices::default(), project)
     }
 
     /// [`new`](Self::new) with the sections probed on the deck's own instrument table
     /// (`WaveOptions::instruments`), so they are heard as the deck plays them; None: the bundled
     /// one, as Swift.
     pub fn new_on(
-        instruments: Option<&'static crate::wave::instruments::InstrumentTable>,
+        voices: impl Into<ProbeVoices>,
         project: &Project,
     ) -> Option<EnergyCurve> {
+        let voices = voices.into();
         let measure = |start: i64| {
             let o = crate::wave::runner::WaveOptions {
-                instruments,
+                instruments: voices.instruments,
+                voice_fixes: voices.fixes,
                 ..Default::default()
             };
             Loudness::measure_with(project, Some(start), Loudness::PROBE_RATE, o)

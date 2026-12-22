@@ -8,7 +8,7 @@ use alloc::string::String;
 use crate::gen::tables::BeatsTables;
 use crate::musicality::energy_curve::EnergyCurve;
 use crate::musicality::fixes::Fixes;
-use crate::musicality::loudness::Loudness;
+use crate::musicality::loudness::{Loudness, ProbeVoices};
 use crate::musicality::mix_targets::{MixTargets, MIX_BALANCE_PARTS, REFERENCE_LUFS};
 use crate::musicality::synth_voice::HfTilt;
 use crate::pflow::{OrderedMap, Project};
@@ -179,14 +179,14 @@ impl MixBalance {
         family: Option<&str>,
         hf_tilt: Option<HfTilt>,
     ) -> BTreeMap<String, f64> {
-        Self::trims_on(None, project, fixes, family, hf_tilt)
+        Self::trims_on(ProbeVoices::default(), project, fixes, family, hf_tilt)
     }
 
     /// [`trims`](Self::trims) with the probe on the deck's own instrument table
     /// (`WaveOptions::instruments`), so it hears the voices the deck plays; None: the bundled
     /// one, as Swift.
     pub fn trims_on(
-        instruments: Option<&'static crate::wave::instruments::InstrumentTable>,
+        voices: impl Into<ProbeVoices>,
         project: &Project,
         fixes: Fixes,
         family: Option<&str>,
@@ -195,8 +195,10 @@ impl MixBalance {
         let target = Self::targets(family);
         let start = Loudness::busiest_start(project);
         let mut level: BTreeMap<&str, f64> = BTreeMap::new();
+        let voices = voices.into();
         let o = WaveOptions {
-            instruments,
+            instruments: voices.instruments,
+            voice_fixes: voices.fixes,
             musicality: fixes & Loudness::VOICE_FIXES,
             hf_tilt,
             ..Default::default()
@@ -300,11 +302,11 @@ impl MixBalance {
         o.master = Master::Linear;
         o.track_gain = Some(1.0);
         if o.musicality.contains(Fixes::ENERGY) && o.track_energy.is_none() {
-            o.track_energy = EnergyCurve::new_on(opts.instruments, played);
+            o.track_energy = EnergyCurve::new_on(opts, played);
         }
         if o.musicality.contains(Fixes::BALANCE) && o.track_balance.is_none() {
             o.track_balance = Some(Self::trims_on(
-                opts.instruments,
+                opts,
                 played,
                 o.musicality,
                 Self::family(o.genre.as_deref()),

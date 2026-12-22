@@ -11,6 +11,21 @@ use djrust::host::deck::{engine, Engine, EngineConfig, Renderer};
 /// `OfflineConductor.blockFrames`.
 pub const BLOCK: usize = 128;
 
+/// `WaveOptions::extended` as Swift has it: without dj's deliberate divergences, on the instrument table without the
+/// stingers' own voices.
+pub fn swift_options() -> djrust::wave::WaveOptions {
+    use djrust::wave::{InstrumentTable, WaveOptions};
+    static TABLE: std::sync::OnceLock<InstrumentTable> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = InstrumentTable::shared().clone();
+        for own in ["airhorn", "booj", "metallic", "noise-hit"] {
+            t.entries.remove(own);
+        }
+        t
+    });
+    WaveOptions { instruments: Some(table), bar_line_swap: false, voice_fixes: false, ..WaveOptions::extended() }
+}
+
 pub struct Stepper {
     pub e: Engine,
     pub r: Renderer,
@@ -36,10 +51,11 @@ impl Stepper {
 
     /// The app's engine with Swift's hand-over at a bar line (`WaveOptions::bar_line_swap`
     /// off): what the Swift goldens were dumped from. The app plays the bar's last step before a
-    /// swap and carries a song on from the bar line, a deliberate divergence.
+    /// swap and carries a song on from the bar line, and hears what beats' voices leave out
+    /// (`WaveOptions::voice_fixes`), deliberate divergences.
     pub fn swift(sr: f64) -> Stepper {
         let mut c = EngineConfig::new(sr);
-        c.options = Some(djrust::wave::WaveOptions { bar_line_swap: false, ..djrust::wave::WaveOptions::extended() });
+        c.options = Some(swift_options());
         Stepper::with(c, sr)
     }
 

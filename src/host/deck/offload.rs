@@ -533,6 +533,8 @@ mod wire {
         turntable_brake: bool,
         #[serde(default)]
         bar_line_swap: bool,
+        #[serde(default)]
+        voice_fixes: bool,
         track_gain: Option<f64>,
         brushes: bool,
         hf_tilt: Option<HfTilt>,
@@ -582,6 +584,7 @@ mod wire {
                 stingers,
                 turntable_brake,
                 bar_line_swap,
+                voice_fixes,
                 track_gain,
                 brushes,
                 hf_tilt,
@@ -616,6 +619,7 @@ mod wire {
                 stingers,
                 turntable_brake,
                 bar_line_swap,
+                voice_fixes,
                 track_gain,
                 brushes,
                 hf_tilt,
@@ -656,6 +660,7 @@ mod wire {
                 stingers: self.stingers,
                 turntable_brake: self.turntable_brake,
                 bar_line_swap: self.bar_line_swap,
+                voice_fixes: self.voice_fixes,
                 track_gain: self.track_gain,
                 brushes: self.brushes,
                 hf_tilt: self.hf_tilt,

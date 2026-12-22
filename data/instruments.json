@@ -1,5 +1,5 @@
 {
- "comment": "Per-instrument synth voices for the app (InstrumentTable). Each entry overlays the instrument's wave-engine family voice. Engine params are beats' Tone.js presets (public/audio/tone-engine.js), except the acid voices (engine acid: dj's own 303-style voice, src/wave/acid.rs; acid-bass is its name and acid the same voice under beats' word for it; acid-square is its square switch; neither acid-bass nor acid-square is a beats instrument); the resonator voices (engine resonator: dj's own physical modelling, src/wave/resonator.rs; resonator and resonator-string a Karplus-Strong string, resonator-bell, -bar and -membrane modal bodies; none is a beats instrument); level is calibrated by InstrumentTableTests to sit with the family voices. Sampled instruments are chosen separately, by category (categories.json, VoiceCatalog).",
+ "comment": "Per-instrument synth voices for the app (InstrumentTable). Each entry overlays the instrument's wave-engine family voice. Engine params are beats' Tone.js presets (public/audio/tone-engine.js), except the acid voices (engine acid: dj's own 303-style voice, src/wave/acid.rs; acid-bass is its name and acid the same voice under beats' word for it; acid-square is its square switch; neither acid-bass nor acid-square is a beats instrument); the resonator voices (engine resonator: dj's own physical modelling, src/wave/resonator.rs; resonator and resonator-string a Karplus-Strong string, resonator-bell, -bar and -membrane modal bodies; none is a beats instrument); airhorn, booj, metallic and noise-hit are beats' stinger names with small voices of dj's own; level is calibrated by InstrumentTableTests to sit with the family voices. Sampled instruments are chosen separately, by category (categories.json, VoiceCatalog).",
  "instruments": {
   "bass": {
    "level": 0.31
@@ -398,6 +398,51 @@
     "model": "membrane"
    },
    "level": 0.856
+  },
+  "airhorn": {
+   "wave": "square",
+   "attack": 0.012,
+   "decayScale": 4,
+   "maxDecay": 1.2,
+   "lowpass": 3200,
+   "distortion": 0.4,
+   "pitchFrom": 0.9,
+   "pitchTo": 1,
+   "pitchTime": 0.07,
+   "level": 0.171
+  },
+  "booj": {
+   "wave": "saw",
+   "attack": 0.004,
+   "decayScale": 1.5,
+   "maxDecay": 0.9,
+   "lowpass": 700,
+   "distortion": 0.7,
+   "pitchFrom": 3,
+   "pitchTo": 1,
+   "pitchTime": 0.16,
+   "level": 0.18
+  },
+  "metallic": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "bar",
+    "structure": 1,
+    "bright": 0.95,
+    "decay": 0.9,
+    "exciter": "impulse"
+   },
+   "level": 0.485
+  },
+  "noise-hit": {
+   "engine": "pluck",
+   "attackNoise": 60,
+   "dampening": 9000,
+   "resonance": 0.2,
+   "attack": 0.002,
+   "decayScale": 0.6,
+   "maxDecay": 0.25,
+   "level": 0.247
   }
  }
 }

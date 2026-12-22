@@ -37,7 +37,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use super::acid::AcidLane;
-use super::resonator::ResonatorLane;
+use super::resonator::{self, ResonatorLane};
 use super::event_ring::LatestRing;
 use super::fire::{FireEvent, FireFlags, TickAnchor, TickAnchorFlags};
 use super::groove::{groove_hash, Drift, FeelTable, GrooveTemplate, HitRecord, Voice, STEPS};
@@ -52,7 +52,7 @@ use super::net::{CompiledNet, WaveGraph};
 use super::part_levels::own_part_level_db;
 use super::rests::{Class, Cursor, Entry, MixOutTail, RestSchedule};
 use super::synth::{
-    biquad, build_table, drum_kind, drum_voice, is_drum_channel, is_synth_drum_kit, noise_seed,
+    biquad, build_table, drum_kind, drum_voice, is_drum_channel, is_synth_drum_kit, kit_voice, noise_seed,
     tonal_voice, tone_distortion, VoiceSpec, BUTTERWORTH_Q, PPQ, WAVE_TABLE_SIZE,
 };
 use super::voice_tweak::{VoiceLaneParams, VoiceSetting};
@@ -367,6 +367,12 @@ pub struct WaveOptions {
     /// divergence; on in `WaveOptions::extended`. The project prepared with it carries it
     /// ([`WaveProject::bar_line_swap`]).
     pub bar_line_swap: bool,
+    /// The settings beats' voices take and do not play, heard: a slow voice's short notes (their
+    /// envelope lifted to [`PAD_PEAK`] where the attack and the decay cancel) and a drum kit's own
+    /// clap, with the lo-fi kit's snare and hats (`kit_voice`). false = beats' voices as Swift's
+    /// `InstrumentTable` plays them, what the parity fixtures run. A deliberate dj divergence; on
+    /// in `WaveOptions::extended`.
+    pub voice_fixes: bool,
     /// The gain to prepare with instead of measuring one (`.loudness`): a section jump or a
     /// relocation of the song already playing reuses that project's.
     pub track_gain: Option<f64>,
@@ -413,6 +419,7 @@ impl Default for WaveOptions {
             stingers: None,
             turntable_brake: false,
             bar_line_swap: false,
+            voice_fixes: false,
             track_gain: None,
             brushes: false,
             hf_tilt: None,
@@ -437,6 +444,7 @@ impl WaveOptions {
             stingers: Some(StingerPolicy::Here),
             turntable_brake: true,
             bar_line_swap: true,
+            voice_fixes: true,
             master: Master::Limit,
             ..WaveOptions::default()
         }
@@ -582,6 +590,10 @@ pub struct Lane {
     sd: Vec<f64>,
     sa: Vec<f64>,
     md: Vec<f64>,
+    /// Per voice, the attack multiplier a lifted note keeps for its life ([`PAD_PEAK`]; 0: the
+    /// lane's own). Empty on a lane that plays beats' envelope as it is (parity).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    lift: Vec<f64>,
     /// Live keys: a held voice does not decay until released.
     hold: Vec<bool>,
     held_note: Vec<i64>,
@@ -908,6 +920,7 @@ impl Lane {
             sd: Vec::new(),
             sa: Vec::new(),
             md: Vec::new(),
+            lift: Vec::new(),
             hold: Vec::new(),
             held_note: Vec::new(),
             is_pluck: false,
@@ -2202,7 +2215,8 @@ fn build_lanes(
                     let mut voice = if brushed {
                         Brush::voice()
                     } else {
-                        drum_voice(&key, synth_kit.as_deref().unwrap_or(&tr.instrument))
+                        let kit = synth_kit.as_deref().unwrap_or(&tr.instrument);
+                        if opts.voice_fixes { kit_voice(&key, kit) } else { drum_voice(&key, kit) }
                     };
                     if key == "kick" {
                         if let Some(hz) = kick_hz {
@@ -2249,6 +2263,9 @@ fn build_lanes(
                 lane.channel = tr.channel;
                 lane.instrument = tr.instrument.clone();
                 let group = tr.group.as_deref().unwrap_or(&g.nets[ni].bundle.riff_group);
+                if key == "tonal" && over.is_none() && opts.voice_fixes {
+                    lane.lift = vec![0.0; lane.poly];
+                }
                 if key == "tonal" && over.is_none() {
                     if subtractive {
                         shape_voice(&mut lane, group, &opts.voice_design.pluck_groups, sr);
@@ -2786,19 +2803,26 @@ fn strike(lane: &mut Lane, sr: f64, v: usize, note: i64, sweep_x: f64) {
 /// Start a note on a tonal lane: steal the quietest voice (deterministic), continuing from
 /// its current level, and decay over the note's length (`trigger`).
 fn trigger(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_x: f64) {
-    trigger_expr(lane, sr, note, w, dur_ms, sweep_x, NoteExpr::default());
+    trigger_expr(lane, sr, note, w, dur_ms, 0.0, sweep_x, NoteExpr::default());
 }
 
 /// [`trigger`], with how the note is played (`NoteExpr`): a `glide` goes on in the voice that
 /// sounded the lane's last note and bends it from that pitch to this one; a `pitchDrop` starts
 /// the note high and falls onto it; a `decay` is the note's tail whatever its length. A plain
-/// note is exactly `trigger`.
+/// note is exactly `trigger`. `steps`: the length as written, in sixteenths (0: not known).
 #[allow(clippy::too_many_arguments)]
-fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_x: f64, e: NoteExpr) {
+fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, steps: f64, sweep_x: f64, e: NoteExpr) {
     lane.active = true;
     // the resonator voice: a body struck at the note's pitch, ringing out by its decay
     if let Some(r) = lane.resonator.as_mut() {
-        let v = r.strike(note, libm::round(w * 127.0).max(1.0), e.decay_ms, &e.res);
+        let play = resonator::Play {
+            gain: e.gain(),
+            steps,
+            glide_ms: f64::from(e.glide_ms),
+            drop: f64::from(e.pitch_drop),
+            drop_ms: PITCH_DROP_MS,
+        };
+        let v = r.strike_play(note, libm::round(w * 127.0).max(1.0), e.decay_ms, &e.res, lane.last_voice, &play);
         lane.last_voice = Some(v);
         if !lane.voice_spread.is_empty() {
             let width = (((note - 52) as f64) / 15.0).clamp(0.0, 1.0);
@@ -2886,8 +2910,21 @@ fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, sweep_
         // an 808's ring: the tail the note asks for, not its length's
         tau = (f64::from(e.decay_ms) / 1000.0 * lane.decay_move.max(0.0)).clamp(0.03, 10.0);
     }
+    let mut level = w * e.gain();
+    if !lane.lift.is_empty() {
+        lane.lift[v] = 0.0;
+        // (a string's and a sung note's envelopes are their own)
+        if !lane.is_pluck && lane.formant.is_none() {
+            let att = lane.st[ATT_MUL];
+            let attack = if att > 0.0 && att < 1.0 { -lane.st[INV_SR] / libm::log(att) } else { 0.0 };
+            if let Some((k, t)) = pad_lift(tau, attack) {
+                // the two parts are large and cancel: the voice keeps this attack whatever a knob
+                // does to the lane's while it sounds
+                (level, tau, lane.lift[v]) = (level * k, t, att);
+            }
+        }
+    }
     lane.md[v] = libm::exp(-lane.st[INV_SR] / tau);
-    let level = w * e.gain();
     lane.sd[v] = level;
     lane.sa[v] = cur - level;
     // a sung note is held and let go, not a decay of its own: see `NoteGate`
@@ -2906,6 +2943,46 @@ fn sweep_progress(on: bool, curve: Option<&EnergyCurve>, tick: i64) -> f64 {
     curve
         .and_then(|c| c.ramp_progress((tick - 1).max(0)))
         .unwrap_or(-1.0)
+}
+
+/// The least a tonal note's envelope peaks at, against its level, on the voices the app plays.
+///
+/// The envelope is `e^(-t/decay) - e^(-t/attack)`, which peaks at 1 only when the decay is much the
+/// longer: the two cancel as they come together, so a pad (attack 0.2 s) struck for a step or two
+/// was near silent, and silent where they met. A note that would peak lower than this is lifted to
+/// it (`WaveOptions::voice_fixes`); every other note is as it was. A sixth is the peak of a decay about 1.6 times the attack: just
+/// under the slowest pads' (attack 0.25 s) on the half-second notes the voice table's levels were set with
+/// (`levels_sit_with_the_lead_voice`), so every voice keeps the level it was given there.
+pub const PAD_PEAK: f64 = 1.0 / 6.0;
+
+/// `(factor, decay)`: what a note of decay `tau` and attack `attack` (s) is multiplied by to peak at
+/// [`PAD_PEAK`], and the decay to play it with; None where it peaks there or above as it is. Times
+/// closer than a thousandth are told apart by that much: the limit form `t/a e^(1 - t/a)` to within
+/// a thousandth.
+pub fn pad_lift(tau: f64, attack: f64) -> Option<(f64, f64)> {
+    if !(tau > 0.0 && attack > 0.0) {
+        return None;
+    }
+    let tau = if libm::fabs(tau / attack - 1.0) < 1e-3 { attack * 1.001 } else { tau };
+    let r = tau / attack;
+    // the peak, at t = ln(r) a r / (r - 1); below 0 when the decay is the shorter
+    let peak = libm::pow(r, 1.0 / (1.0 - r)) * (1.0 - 1.0 / r);
+    (libm::fabs(peak) < PAD_PEAK).then(|| (PAD_PEAK / peak, tau))
+}
+
+/// The bend voice `k`'s pitch is at (`NoteExpr`'s glide and pitch drop), moved on a sample towards 1.
+#[inline]
+fn note_bend(lane: &mut Lane, k: usize) -> f64 {
+    if lane.npm.is_empty() {
+        return 1.0;
+    }
+    let p = lane.npm[k];
+    if p != 1.0 {
+        // towards 1, exponentially; on 1 once it would pass it
+        let next = p * lane.npm_mul[k];
+        lane.npm[k] = if (p > 1.0) == (next > 1.0) && next != 1.0 { next } else { 1.0 };
+    }
+    p
 }
 
 /// The note transition `t` of `n` sounds on `lane` at song step `step`: as bound, or moved by the
@@ -3072,7 +3149,7 @@ fn hit(
     if let Some(f) = lane.formant.as_mut() {
         f.pending = n.syllable.get(t).copied().unwrap_or(0);
     }
-    trigger_expr(lane, sr, note, w, dur_ms, sweep_x, e);
+    trigger_expr(lane, sr, note, w, dur_ms, steps, sweep_x, e);
     None
 }
 
@@ -3408,9 +3485,10 @@ fn lane_sample(lanes: &mut [Lane], li: usize, sr: f64, mix: &mut Mix) {
                 _ => lane.md[k],
             };
             lane.sd[k] = sd * if lane.hold[k] { 1.0 } else { md };
-            lane.sa[k] = sa * am;
+            lane.sa[k] = sa * if lane.lift.is_empty() || lane.lift[k] == 0.0 { am } else { lane.lift[k] };
+            let bend = note_bend(lane, k);
             if lane.is_pluck {
-                let y = env * pluck_sample(lane, k, fmk * vib);
+                let y = env * pluck_sample(lane, k, fmk * vib * bend);
                 out += y;
                 if spread {
                     side += y * lane.voice_pan[k];
@@ -3418,23 +3496,14 @@ fn lane_sample(lanes: &mut [Lane], li: usize, sr: f64, mix: &mut Mix) {
                 continue;
             }
             if let Some(f) = lane.formant.as_mut() {
-                let y = env * f.voices[k].sample(&f.params, fmk * vib, sr);
+                let y = env * f.voices[k].sample(&f.params, fmk * vib * bend, sr);
                 out += y;
                 if spread {
                     side += y * lane.voice_pan[k];
                 }
                 continue;
             }
-            let mut rate = lane.inc[k] * fmk * vib;
-            if !lane.npm.is_empty() {
-                let p = lane.npm[k];
-                if p != 1.0 {
-                    rate *= p;
-                    // towards 1, exponentially; on 1 once it would pass it
-                    let next = p * lane.npm_mul[k];
-                    lane.npm[k] = if (p > 1.0) == (next > 1.0) && next != 1.0 { next } else { 1.0 };
-                }
-            }
+            let mut rate = lane.inc[k] * fmk * vib * bend;
             if lane.pm_on {
                 let p = lane.pm[k];
                 rate *= p;
@@ -4174,7 +4243,7 @@ impl WaveRunner {
                 let mut o = opts.clone();
                 if balance {
                     o.track_balance = Some(MixBalance::trims_on(
-                        opts.instruments,
+                        opts,
                         project,
                         opts.musicality,
                         MixBalance::family(opts.genre.as_deref()),
@@ -4209,7 +4278,7 @@ impl WaveRunner {
             prepared.energy = opts
                 .track_energy
                 .clone()
-                .or_else(|| EnergyCurve::new_on(opts.instruments, project));
+                .or_else(|| EnergyCurve::new_on(opts, project));
         }
         if opts.musicality.contains(Fixes::RISER) {
             prepared.riser = RiserVoice::new(
@@ -4239,7 +4308,7 @@ impl WaveRunner {
             };
             // (on the deck's own table: the probe hears the voices the deck plays)
             prepared.gain = Loudness::gain_on(
-                opts.instruments,
+                opts,
                 project,
                 opts.musicality,
                 balance,
@@ -4982,6 +5051,9 @@ impl WaveRunner {
         lane.held_note[v] = note;
         lane.sd[v] = w;
         lane.sa[v] = cur - w;
+        if !lane.lift.is_empty() {
+            lane.lift[v] = 0.0;
+        }
     }
 
     /// The key comes up: its voice stops holding and rings out (`noteOff`).

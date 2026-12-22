@@ -25,15 +25,24 @@ pub fn fixture(name: &str) -> JsonValue {
 }
 
 /// The instrument table as the Swift app has it (`Resources/voices/instruments.json`): djrust's
-/// own less the voices beyond Swift, the `"acid"` engine's (`acid`, `acid-square`), which Swift
-/// plays as their family's plain saw. A Swift golden is compared against this table.
+/// own less the voices beyond Swift, the `"acid"` engine's (`acid`, `acid-square`) and the stingers'
+/// (`airhorn`, `booj`, `metallic`, `noise-hit`), which Swift plays as their family's plain saw. A Swift golden is compared against this table.
 pub fn swift_instruments() -> &'static djrust::wave::InstrumentTable {
     static TABLE: std::sync::OnceLock<djrust::wave::InstrumentTable> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut t = djrust::wave::InstrumentTable::shared().clone();
         t.entries.retain(|_, e| e.get("engine").and_then(JsonValue::as_str) != Some("acid"));
+        for own in ["airhorn", "booj", "metallic", "noise-hit"] {
+            t.entries.remove(own);
+        }
         t
     })
+}
+
+/// `WaveOptions::extended` as Swift has it: its instrument table, without dj's own voice fixes.
+pub fn swift_extended() -> djrust::wave::WaveOptions {
+    use djrust::wave::WaveOptions;
+    WaveOptions { instruments: Some(swift_instruments()), voice_fixes: false, ..WaveOptions::extended() }
 }
 
 pub fn rows<'a>(doc: &'a JsonValue, key: &str) -> &'a [JsonValue] {

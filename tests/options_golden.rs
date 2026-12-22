@@ -33,6 +33,7 @@
 //! when it is missing (`common_fixture`).
 
 mod common_fixture;
+mod common_track;
 
 use std::sync::Arc;
 
@@ -295,9 +296,14 @@ struct Rendered {
     blocks: Vec<(f32, f64)>,
 }
 
+/// The app's options with Swift's voices (`common_track::swift_options`); the hand-over at a bar line is this port's.
+fn app_options() -> WaveOptions {
+    WaveOptions { bar_line_swap: true, ..common_track::swift_options() }
+}
+
 /// A render through a `DeckCore` on the app's own options, from the project's start.
 fn render(project: WaveProject, rate: f64, seconds: f64) -> Rendered {
-    let opts = WaveOptions::extended();
+    let opts = app_options();
     let mirror = Arc::new(DeckMirror::new());
     let mut core = DeckCore::new("A", rate, opts.clone(), opts.turntable_brake, mirror);
     core.apply(Command::Load(project));
@@ -551,7 +557,9 @@ fn a_track_plays_with_the_options_swift_prepares_it_with() {
         let rate = num(case, "rate");
         let seconds = num(case, "seconds");
         cases += 1;
-        let (mut e, _r) = engine(EngineConfig::new(rate));
+        let mut config = EngineConfig::new(rate);
+        config.options = Some(app_options());
+        let (mut e, _r) = engine(config);
         let mut preparer = e.preparer("A").unwrap();
         preparer.opts.stingers = Some(match text(case, "stingers") {
             "nothing" => StingerPolicy::Nothing,

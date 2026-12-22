@@ -31,7 +31,7 @@ fn extended_is_what_the_app_plays() {
     assert_eq!(o.musicality, Fixes::ALL);
     assert_eq!(o.master, Master::Limit);
     assert_eq!(o.stingers, Some(StingerPolicy::Here));
-    assert!(o.turntable_brake);
+    assert!(o.turntable_brake && o.voice_fixes);
     assert!(o.bank.is_none() && o.role_filter.is_none() && o.voicing_seed == 0.0);
     // nothing that only a genre or a track sets is there yet
     assert!(o.genre.is_none() && o.space.is_none() && o.echo.is_none() && o.feel.is_none());
@@ -39,7 +39,7 @@ fn extended_is_what_the_app_plays() {
     assert_eq!(o.duck_depth, 0.0);
     // the parity options have none of it
     let p = WaveOptions::default();
-    assert!(p.instruments.is_none() && p.stingers.is_none() && !p.turntable_brake);
+    assert!(p.instruments.is_none() && p.stingers.is_none() && !p.turntable_brake && !p.voice_fixes);
     assert_eq!(p.master, Master::Soft);
     assert!(p.musicality.is_empty());
 }

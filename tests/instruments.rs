@@ -136,6 +136,8 @@ fn every_entry_is_a_beats_instrument_with_a_known_engine() {
             used.extend(pool.iter().cloned());
         }
     }
+    // the stingers' names: in no genre's pool
+    used.extend(BeatsTables::shared().stinger_instrument_set.iter().cloned());
     assert!(plucked().len() >= 8);
     // dj's own voices beyond beats' instruments: the acid voice by its own name, and its square switch;
     // the resonator voices (physical modelling)

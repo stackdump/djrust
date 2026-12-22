@@ -33,8 +33,14 @@
 //! Deterministic (arithmetic and `libm`; the noise is a xorshift seeded by the note and its
 //! velocity, so the same note strikes the same way wherever it falls), the same at every sample
 //! rate (times in seconds), free of denormals (states flushed under 1e-18) and bounded (every
-//! loop gain is under one). A note's length does not damp it: it rings out by its decay, as a
-//! plucked string or a struck bell does. A live key's release damps it.
+//! loop gain is under one). A note's length does not cut it off: it rings out by its decay, as a
+//! plucked string or a struck bell does, and a longer note rings longer ([`PLAIN_STEPS`]). A live
+//! key's release damps it.
+//!
+//! How a note is played ([`Play`]): its `gain` scales the strike; a `glide` goes on in the body
+//! that sounded the note before and slides it to the new pitch, struck only as hard as it takes to
+//! bring it back up to the note's level; a `pitchDrop` starts high and falls. A sliding string is
+//! read between its samples, a sliding body's modes are retuned with their phase and level kept.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -105,6 +111,33 @@ impl Default for ResonatorParams {
     }
 }
 
+/// The length, in sixteenth steps, at which a note rings for the voice's own decay: what a tonal
+/// part's note is when nothing says otherwise (BeatScript's `len=2`). A note of twice the length
+/// rings twice as long, as on every other voice. A note with a `decay` of its own ignores it.
+pub const PLAIN_STEPS: f64 = 2.0;
+/// Samples between two retunings of a sliding modal body.
+const RETUNE: u32 = 16;
+
+/// How a note is struck beyond its pitch and velocity. [`Default`] is the plain strike.
+#[derive(Clone, Copy, Debug)]
+pub struct Play {
+    /// The note's own amplitude (its `gain=`), 1 as written.
+    pub gain: f64,
+    /// Its length in sixteenth steps ([`PLAIN_STEPS`]); 0 = unknown, the voice's own ring.
+    pub steps: f64,
+    /// Slide from the note before over this many ms (0: struck on its own).
+    pub glide_ms: f64,
+    /// Start this many semitones high and fall over `drop_ms`.
+    pub drop: f64,
+    pub drop_ms: f64,
+}
+
+impl Default for Play {
+    fn default() -> Self {
+        Play { gain: 1.0, steps: 0.0, glide_ms: 0.0, drop: 0.0, drop_ms: 0.0 }
+    }
+}
+
 /// The most modes a body has.
 pub const MAX_MODES: usize = 9;
 /// The shortest and longest decay, s.
@@ -159,6 +192,18 @@ impl ResonatorParams {
             mix: pct(k.mix, self.mix),
         }
     }
+}
+
+/// The sample `delay` back from the write place `w` of a ring, read between the samples by a third-order
+/// polynomial (Lagrange).
+fn read_between(line: &[f64], w: usize, delay: f64) -> f64 {
+    let len = line.len();
+    let delay = delay.clamp(2.0, (len - 4) as f64);
+    let j0 = libm::floor(delay) as usize - 1;
+    let d = delay - j0 as f64;
+    let at = |j: usize| line[(w + len - (j0 + j)) % len];
+    -(d - 1.0) * (d - 2.0) * (d - 3.0) / 6.0 * at(0) + d * (d - 2.0) * (d - 3.0) / 2.0 * at(1) - d * (d - 1.0) * (d - 3.0) / 2.0 * at(2)
+        + d * (d - 1.0) * (d - 2.0) / 6.0 * at(3)
 }
 
 #[inline]
@@ -236,6 +281,16 @@ impl Mode {
         self.y1 = flush(y);
         y
     }
+    /// Move a ringing mode from `w` to `w1` radians a sample: its phase, level and decay stay.
+    fn retune(&mut self, w: f64, w1: f64) {
+        let r = libm::sqrt(self.a2);
+        let (s, c) = (libm::sin(w).max(1e-9), libm::cos(w));
+        let quad = (self.y1 * c - r * self.y2) / s;
+        let (s1, c1) = (libm::sin(w1), libm::cos(w1));
+        self.y2 = flush((self.y1 * c1 - quad * s1) / r);
+        self.a1 = 2.0 * r * c1;
+        self.b0 *= s1.max(1e-6) / s.max(1e-6);
+    }
     fn quiet(&self) -> bool {
         libm::fabs(self.y1) < SILENT && libm::fabs(self.y2) < SILENT
     }
@@ -282,6 +337,34 @@ pub struct ResonatorVoice {
     damp: f64,
     damping: bool,
     live: bool,
+    /// The note's pitch, Hz, and the string's period at it, samples.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    hz: f64,
+    #[cfg_attr(feature = "transfer", serde(default))]
+    period: f64,
+    /// The pitch now over the note's (a slide, a drop), moving to 1 by `bend_mul` a sample.
+    #[cfg_attr(feature = "transfer", serde(default = "one"))]
+    bend: f64,
+    #[cfg_attr(feature = "transfer", serde(default = "one"))]
+    bend_mul: f64,
+    /// Samples to the next retuning of a sliding body.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    retune_in: u32,
+    /// Each mode's frequency at the note's pitch, and where it is now (radians a sample).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    mode_hz: [f64; MAX_MODES],
+    #[cfg_attr(feature = "transfer", serde(default))]
+    mode_w: [f64; MAX_MODES],
+    /// How much of the strike still rings, by the decay alone, and its fall a sample.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    ring: f64,
+    #[cfg_attr(feature = "transfer", serde(default))]
+    ring_mul: f64,
+}
+
+#[cfg(feature = "transfer")]
+fn one() -> f64 {
+    1.0
 }
 
 impl ResonatorVoice {
@@ -312,7 +395,7 @@ impl ResonatorLane {
     pub fn new(params: ResonatorParams, poly: usize, sr: f64) -> ResonatorLane {
         let max_line = (MAX_PERIOD_S * sr) as usize + 4;
         let voices = (0..poly.max(1))
-            .map(|_| ResonatorVoice { line: vec![0.0; max_line], pick_buf: vec![0.0; max_line], damp: 1.0, ..ResonatorVoice::default() })
+            .map(|_| ResonatorVoice { line: vec![0.0; max_line], pick_buf: vec![0.0; max_line], damp: 1.0, bend: 1.0, bend_mul: 1.0, ..ResonatorVoice::default() })
             .collect();
         ResonatorLane { params, voices, sr, lvl_k: 1.0 - libm::exp(-1.0 / (0.01 * sr)), max_line }
     }
@@ -334,15 +417,42 @@ impl ResonatorLane {
     /// A note from a net: `vel` 1..127, `decay_ms` the note's `decay` (0: the voice's), `knobs` the
     /// note's own resonator knobs. Returns the voice it sounds on.
     pub fn strike(&mut self, note: i64, vel: f64, decay_ms: u16, knobs: &ResKnobs) -> usize {
-        let p = self.params.with(decay_ms, knobs);
-        let k = self.steal();
+        self.strike_play(note, vel, decay_ms, knobs, None, &Play::default())
+    }
+
+    /// [`strike`](Self::strike), played some way ([`Play`]). `last`: the voice that sounded the note
+    /// before, which a glide goes on in while it still rings.
+    pub fn strike_play(&mut self, note: i64, vel: f64, decay_ms: u16, knobs: &ResKnobs, last: Option<usize>, play: &Play) -> usize {
+        let mut p = self.params.with(decay_ms, knobs);
+        if decay_ms == 0 && play.steps > 0.0 && play.steps != PLAIN_STEPS {
+            p.decay = (p.decay * play.steps / PLAIN_STEPS).clamp(DECAY_S.0, DECAY_S.1);
+        }
+        let slid = last.filter(|&k| play.glide_ms > 0.0 && self.voices.get(k).is_some_and(|v| v.live && v.hz > 0.0));
+        let k = slid.unwrap_or_else(|| self.steal());
         let sr = self.sr;
         let max_line = self.max_line;
         let v = &mut self.voices[k];
         let hz = 440.0 * libm::exp2((note as f64 - 69.0) / 12.0);
-        let w = (vel / 127.0).clamp(0.0, 1.0);
+        // what the note is played at: its velocity and its own gain
+        let w = (vel / 127.0).clamp(0.0, 1.0) * play.gain;
+        let (from, ms) = if slid.is_some() {
+            (v.hz * v.bend / hz, play.glide_ms)
+        } else if play.drop > 0.0 {
+            (libm::exp2(play.drop / 12.0), play.drop_ms)
+        } else {
+            (1.0, 0.0)
+        };
+        let bends = from != 1.0 && ms > 0.0;
+        v.bend = if bends { from } else { 1.0 };
+        v.bend_mul = if bends { libm::pow(1.0 / from, 1.0 / (ms * 0.001 * sr)) } else { 1.0 };
+        v.retune_in = 0;
+        v.hz = hz;
+        // a slid body still rings: strike it only as hard as brings it back to the note's level
+        let left = if slid.is_some() { v.ring.min(w) } else { 0.0 };
+        v.ring = if slid.is_some() { v.ring.max(w) } else { w };
+        v.ring_mul = libm::exp(-LN_1000 / (p.decay * sr));
         v.note = note;
-        v.amp = w;
+        v.amp = w - left;
         v.mix = p.mix;
         v.impulse = p.exciter == ResExciter::Impulse;
         v.noise_seed = Noise::new(note, vel).0;
@@ -361,7 +471,10 @@ impl ResonatorLane {
                 // the loop lowpass, one zero: (1 - b) x[n] + b x[n-1], half a sample of delay at b = 0.5
                 let b = 0.5 - 0.45 * bright;
                 v.lp_b = b;
-                v.lp_x = 0.0;
+                v.period = period;
+                if slid.is_none() {
+                    v.lp_x = 0.0;
+                }
                 // what is left of the period after the filter's delay: whole samples in the line, the
                 // fraction in the allpass (kept in 0.1..1.1, where it is flat)
                 let rest = period - b;
@@ -372,17 +485,21 @@ impl ResonatorLane {
                 }
                 v.tap = whole as usize;
                 v.ap_c = (1.0 - frac) / (1.0 + frac);
-                v.ap_x = 0.0;
-                v.ap_y = 0.0;
+                if slid.is_none() {
+                    v.ap_x = 0.0;
+                    v.ap_y = 0.0;
+                }
                 // the loop gain for the decay, with the loop filter's loss at the fundamental given back
                 let w0 = core::f64::consts::TAU * hz / sr;
                 let hmag = libm::sqrt((1.0 - b) * (1.0 - b) + b * b + 2.0 * b * (1.0 - b) * libm::cos(w0));
                 let per_period = libm::exp(-LN_1000 / (p.decay * hz));
                 v.gain = (per_period / hmag.max(1e-6)).min(0.9995);
-                for x in v.line.iter_mut() {
-                    *x = 0.0;
+                if slid.is_none() {
+                    for x in v.line.iter_mut() {
+                        *x = 0.0;
+                    }
+                    v.w = 0;
                 }
-                v.w = 0;
                 v.burst_len = (period as u32).max(2);
                 v.pick = ((0.04 + 0.46 * p.structure.clamp(0.0, 1.0)) * period) as usize;
                 for x in v.pick_buf.iter_mut() {
@@ -399,9 +516,31 @@ impl ResonatorLane {
                         continue;
                     }
                     let t = mode_decay(p.decay, r, bright);
+                    let (y1, y2) = if slid.is_some() && n < v.n_modes { (v.modes[n].y1, v.modes[n].y2) } else { (0.0, 0.0) };
+                    let was = v.mode_w[n];
                     v.modes[n] = Mode::default();
                     v.modes[n].tune(f, t, a * 0.35, sr, false);
+                    let w1 = core::f64::consts::TAU * f / sr;
+                    v.mode_hz[n] = f;
+                    v.mode_w[n] = w1;
+                    if bends {
+                        // (a mode the bend would put past the top waits there: none folds back)
+                        let at = core::f64::consts::TAU * (f * from).min(0.45 * sr) / sr;
+                        v.modes[n].retune(w1, at);
+                        v.mode_w[n] = at;
+                    }
+                    if (y1, y2) != (0.0, 0.0) {
+                        // the ring it already has, moved to the mode's tuning
+                        let m = &mut v.modes[n];
+                        let (a1, b0, a2) = (m.a1, m.b0, m.a2);
+                        (m.y1, m.y2) = (y1, y2);
+                        m.retune(was, v.mode_w[n]);
+                        (m.a1, m.b0, m.a2) = (a1, b0, a2);
+                    }
                     n += 1;
+                }
+                for m in v.modes[n..].iter_mut() {
+                    *m = Mode::default();
                 }
                 v.n_modes = n;
                 // a mallet's contact: 1 ms (hard) to 7 ms (soft)
@@ -470,6 +609,8 @@ impl ResonatorLane {
             e = v.ex_z * v.amp * v.ex_norm;
             v.burst -= 1;
         }
+        v.ring *= v.ring_mul * v.damp;
+        let bending = v.bend != 1.0;
         let body = if v.n_modes == 0 && v.tap > 0 {
             // the string: the excitation through the pick comb into the loop
             let len = v.pick_buf.len();
@@ -481,7 +622,13 @@ impl ResonatorLane {
             let r = (v.w + ll - v.tap) % ll;
             let d = v.line[r];
             // allpass for the period's fraction, then the loop lowpass
-            let ap = v.ap_c * d + v.ap_x - v.ap_c * v.ap_y;
+            let ap = if bending {
+                // the string sliding: its period now, read between the samples (third order); the
+                // allpass's state follows, so it takes over where the slide ends
+                read_between(&v.line, v.w, v.period / v.bend - v.lp_b)
+            } else {
+                v.ap_c * d + v.ap_x - v.ap_c * v.ap_y
+            };
             v.ap_x = d;
             v.ap_y = flush(ap);
             let lp = (1.0 - v.lp_b) * ap + v.lp_b * v.lp_x;
@@ -491,6 +638,17 @@ impl ResonatorLane {
             v.w = (v.w + 1) % ll;
             y
         } else {
+            if bending {
+                if v.retune_in == 0 {
+                    v.retune_in = RETUNE;
+                    for n in 0..v.n_modes {
+                        let w1 = core::f64::consts::TAU * (v.mode_hz[n] * v.bend).min(0.45 * self.sr) / self.sr;
+                        v.modes[n].retune(v.mode_w[n], w1);
+                        v.mode_w[n] = w1;
+                    }
+                }
+                v.retune_in -= 1;
+            }
             let mut y = 0.0;
             for m in v.modes[..v.n_modes].iter_mut() {
                 if v.damping {
@@ -501,6 +659,18 @@ impl ResonatorLane {
             }
             y
         };
+        if bending {
+            // towards the note, exponentially; on it once it would pass it
+            let next = v.bend * v.bend_mul;
+            v.bend = if (v.bend > 1.0) == (next > 1.0) && next != 1.0 { next } else { 1.0 };
+            if v.bend == 1.0 {
+                for n in 0..v.n_modes {
+                    let w1 = core::f64::consts::TAU * v.mode_hz[n] / self.sr;
+                    v.modes[n].retune(v.mode_w[n], w1);
+                    v.mode_w[n] = w1;
+                }
+            }
+        }
         let out = body + v.mix * (e - body);
         v.level = flush(v.level + (libm::fabs(out) - v.level) * lvl_k);
         if v.burst == 0 && v.level < SILENT {
@@ -515,6 +685,8 @@ impl ResonatorLane {
     pub fn silence(&mut self) {
         for v in self.voices.iter_mut() {
             v.live = false;
+            v.bend = 1.0;
+            v.ring = 0.0;
             v.burst = 0;
             v.level = 0.0;
             for x in v.line.iter_mut() {

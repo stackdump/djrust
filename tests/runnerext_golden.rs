@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{fixture, i, rows, s};
+use common::{fixture, i, rows, s, swift_extended};
 use djrust::musicality::fixes::Fixes;
 use djrust::wave::{GrooveTemplate, WaveOptions, WaveRunner};
 use djrust::TrackSpec;
@@ -25,7 +25,7 @@ fn every_saw_and_square_lane_is_prepared_with_its_tables_as_swift_does() {
     for (genre, seed) in [("country", 7.0), ("techno", 42.0), ("lofi", 3.0), ("trance", 9.0)] {
         let project = TrackSpec::new(genre, seed, Some("minimal")).project();
         for (name, opts) in [
-            ("extended", WaveOptions::extended()),
+            ("extended", swift_extended()),
             ("beats", WaveOptions::default()),
         ] {
             let case = format!("{genre} {} {name}", seed as i64);

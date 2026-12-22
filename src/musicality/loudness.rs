@@ -26,6 +26,28 @@ use crate::wave::instruments::InstrumentTable;
 use crate::wave::runner::{Master, WaveOptions, WaveRunner};
 use crate::wave::synth::biquad;
 
+/// The voices a probe of a project renders with: the deck's, so what is measured is what plays. The
+/// default is Swift's: the bundled table, without [`WaveOptions::voice_fixes`].
+#[derive(Clone, Copy, Default)]
+pub struct ProbeVoices {
+    /// `WaveOptions::instruments`; None: the bundled table.
+    pub instruments: Option<&'static InstrumentTable>,
+    /// `WaveOptions::voice_fixes`: a pad's short notes, silent without it, are heard by the probe too.
+    pub fixes: bool,
+}
+
+impl From<Option<&'static InstrumentTable>> for ProbeVoices {
+    fn from(instruments: Option<&'static InstrumentTable>) -> ProbeVoices {
+        ProbeVoices { instruments, fixes: false }
+    }
+}
+
+impl From<&WaveOptions> for ProbeVoices {
+    fn from(o: &WaveOptions) -> ProbeVoices {
+        ProbeVoices { instruments: o.instruments, fixes: o.voice_fixes }
+    }
+}
+
 /// ITU-R BS.1770's K-weighting, from its analog prototypes so it works at any rate: a high
 /// shelf (+4 dB above ~1.7 kHz) then a second-order highpass at 38 Hz.
 #[derive(Clone, Debug)]
@@ -168,7 +190,7 @@ impl Loudness {
         genre: Option<&str>,
         section_gain: f64,
     ) -> f64 {
-        Self::gain_on(None, project, fixes, balance, sampled, sub_octave, hf_tilt, genre, section_gain)
+        Self::gain_on(ProbeVoices::default(), project, fixes, balance, sampled, sub_octave, hf_tilt, genre, section_gain)
     }
 
     /// [`gain`](Self::gain) with the probe on the deck's own instrument table
@@ -176,7 +198,7 @@ impl Loudness {
     /// one, as Swift.
     #[allow(clippy::too_many_arguments)]
     pub fn gain_on(
-        instruments: Option<&'static InstrumentTable>,
+        voices: impl Into<ProbeVoices>,
         project: &Project,
         fixes: Fixes,
         balance: Option<&BTreeMap<String, f64>>,
@@ -196,7 +218,7 @@ impl Loudness {
             Self::PROBE_RATE
         };
         let Some(measured) = Self::measure_fixed_on(
-            instruments,
+            voices,
             project,
             None,
             fixes,
@@ -228,14 +250,14 @@ impl Loudness {
         hf_tilt: Option<HfTilt>,
         probe_rate: f64,
     ) -> Option<f64> {
-        Self::measure_fixed_on(None, project, start, fixes, balance, sampled, sub_octave, hf_tilt, probe_rate)
+        Self::measure_fixed_on(ProbeVoices::default(), project, start, fixes, balance, sampled, sub_octave, hf_tilt, probe_rate)
     }
 
     /// [`measure_fixed`](Self::measure_fixed) on the deck's own instrument table; None: the
     /// bundled one, as Swift.
     #[allow(clippy::too_many_arguments)]
     pub fn measure_fixed_on(
-        instruments: Option<&'static InstrumentTable>,
+        voices: impl Into<ProbeVoices>,
         project: &Project,
         start: Option<i64>,
         fixes: Fixes,
@@ -245,8 +267,10 @@ impl Loudness {
         hf_tilt: Option<HfTilt>,
         probe_rate: f64,
     ) -> Option<f64> {
+        let voices = voices.into();
         let mut o = WaveOptions {
-            instruments,
+            instruments: voices.instruments,
+            voice_fixes: voices.fixes,
             musicality: fixes & Self::VOICE_FIXES,
             probe_levels: sampled.clone(),
             sub_octave,

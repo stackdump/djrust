@@ -395,6 +395,44 @@ pub fn drum_voice(kind: &str, instrument: &str) -> VoiceSpec {
     }
 }
 
+/// [`drum_voice`] as the app plays it (`WaveOptions::voice_fixes`; the parity path keeps beats'
+/// own): the kits beats leaves alike told apart. beats gives a kit a kick, a snare length and a hat
+/// length, so every kit has one clap, and `drums-lofi` the default kit's snare and hats. Here each
+/// kit has a clap of its own, about as loud as the default's, and the lo-fi kit's snare and hats are
+/// darker and shorter. The default kit (`drums`, and any name that is not a kit) is beats' in full.
+pub fn kit_voice(kind: &str, instrument: &str) -> VoiceSpec {
+    let mut v = drum_voice(kind, instrument);
+    // noise through a band: centre Hz, Q, decay s (the pulse's time constant), level
+    let mut band = |fc: f64, q: f64, attack: f64, decay: f64, level: f64| {
+        v.filter = "bandpass".into();
+        v.fc = fc;
+        v.q = q;
+        v.pulse = pulse(attack, decay);
+        v.level = level;
+    };
+    match (kind, instrument) {
+        // the 808's: low, with a long tail
+        ("clap", "drums-808") => band(1050.0, 1.6, 0.002, 0.11, 0.60),
+        // hands in a room: wide and quick
+        ("clap", "drums-breakbeat") => band(1900.0, 0.7, 0.001, 0.045, 0.45),
+        // the CR-78's: a small high tick
+        ("clap", "drums-cr78") => band(2600.0, 2.2, 0.001, 0.03, 0.80),
+        // a club clap: bright, a little long
+        ("clap", "drums-v8") => band(2000.0, 1.0, 0.002, 0.085, 0.42),
+        // off a worn tape: dull and short
+        ("clap", "drums-lofi") => band(800.0, 0.9, 0.003, 0.05, 0.75),
+        ("snare", "drums-lofi") => {
+            band(1700.0, 0.8, 0.002, 0.05, 0.75);
+            v.tone = 160.0;
+            v.tone_mix = 0.45;
+        }
+        ("hat", "drums-lofi") => band(4800.0, 0.9, 0.002, 0.018, 0.55),
+        ("openhat", "drums-lofi") => band(4800.0, 0.9, 0.002, 0.09, 0.48),
+        _ => {}
+    }
+    v
+}
+
 fn matches(name: &str, parts: &[&str]) -> bool {
     parts.iter().any(|p| name.contains(p))
 }

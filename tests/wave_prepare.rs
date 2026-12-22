@@ -66,7 +66,9 @@ fn the_gain_is_one_without_the_fix_and_the_given_one_with_it() {
 fn prepare_measures_the_gain() {
     for genre in ["techno", "lofi", "ambient", "metal"] {
         let p = played(genre, 42.0);
-        let want = Loudness::gain(
+        // (on the deck's own voices: `WaveOptions::voice_fixes` is on in the app's options)
+        let want = Loudness::gain_on(
+            &limit(Fixes::LOUDNESS),
             &p,
             Fixes::LOUDNESS,
             None,
