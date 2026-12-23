@@ -22,6 +22,7 @@ use crate::host::deck::host::host_engine;
 use wasm_bindgen::prelude::*;
 
 pub use crate::host::beats;
+pub mod audio;
 pub mod install;
 pub mod snapshot;
 
@@ -44,6 +45,8 @@ pub struct Dj {
     engine_bytes: usize,
     /// The beats studio's readers of each deck's fires, ticks and marking ([`events`](Dj::events)).
     events: [beats::Events; 2],
+    /// The person's own audio the page decoded ([`audio`]).
+    audio: audio::AudioFiles,
 }
 
 fn deck_ix(deck: &str) -> usize {
@@ -142,7 +145,7 @@ impl Dj {
         // the worklet's thread is the engine's only one: a track that lands frees the one it
         // replaces a few pieces a quantum (install_step), not in the quantum it lands in
         engine.set_free_in_pieces(true);
-        Dj { engine, renderer, sample_rate, installer: install::Installer::default(), offload: false, retiring: Vec::new(), engine_bytes, events: Default::default() }
+        Dj { engine, renderer, sample_rate, installer: install::Installer::default(), offload: false, retiring: Vec::new(), engine_bytes, events: Default::default(), audio: Default::default() }
     }
 
     /// The engine's own composes go to the composer Worker (on) or run inline as before (off,
@@ -482,6 +485,60 @@ impl Dj {
     pub fn set_voice(&mut self, deck: &str, channel: f64, tweak: &str) -> Result<bool, JsError> {
         let deck = deck_name(deck)?;
         beats::set_voice(&mut self.engine, deck, channel as i64, tweak).map_err(|e| JsError::new(&e))
+    }
+
+    // MARK: the person's own audio (`audio`): decoded by the page, played by the engine's sample deck
+
+    /// Make room for `frames` frames of the audio the page calls `id` (its SHA-256), in one channel or two. An error, and
+    /// nothing changed, when the browser will not give the memory.
+    pub fn audio_begin(&mut self, id: &str, frames: u32, stereo: bool) -> Result<(), JsError> {
+        self.audio.drop_file(&mut self.engine, id);
+        self.audio.begin(id, frames as usize, stereo).map_err(|e| JsError::new(&e))
+    }
+
+    /// Its next samples (`right` is empty for one channel), at this engine's sample rate: a second or so at a time.
+    pub fn audio_write(&mut self, id: &str, left: &[f32], right: &[f32]) -> Result<(), JsError> {
+        self.audio.write(id, left, right).map_err(|e| JsError::new(&e))
+    }
+
+    /// It is all in.
+    pub fn audio_finish(&mut self, id: &str) -> Result<(), JsError> {
+        self.audio.finish(id, self.sample_rate).map_err(|e| JsError::new(&e))
+    }
+
+    /// Let it go: off the decks, its memory free for the next.
+    pub fn audio_drop(&mut self, id: &str) {
+        self.audio.drop_file(&mut self.engine, id);
+    }
+
+    /// Bytes of samples held.
+    pub fn audio_bytes(&self) -> f64 {
+        self.audio.bytes() as f64
+    }
+
+    /// Put it on `deck` (a sample deck from here). A deck that has it keeps its place.
+    pub fn audio_put(&mut self, deck: &str, id: &str) -> Result<(), JsError> {
+        let deck = deck_name(deck)?;
+        self.installer.cancel(deck);
+        self.audio.put(&mut self.engine, deck, id).map_err(|e| JsError::new(&e))
+    }
+
+    /// Play it from `seconds` at `rate` (1: as recorded), at full speed from the next sample rendered: to start on a sample
+    /// inside a quantum, render up to it first. [`set_playing`](Self::set_playing) stops it.
+    pub fn audio_start(&mut self, deck: &str, seconds: f64, rate: f64) -> Result<(), JsError> {
+        let deck = deck_name(deck)?;
+        self.audio.start(&mut self.engine, deck, seconds, rate).map_err(|e| JsError::new(&e))
+    }
+
+    /// Where `deck`'s audio is: `{"playing","seconds","rate"}`, or `null` when it has none.
+    pub fn audio_place(&self, deck: &str) -> Result<String, JsError> {
+        let deck = deck_name(deck)?;
+        Ok(self.audio.place(&self.engine, deck).map_or("null".into(), |p| format!("{{\"playing\":{},\"seconds\":{},\"rate\":{}}}", p.playing, num(p.seconds), num(p.rate))))
+    }
+
+    /// The instance's memory, in bytes (it only grows).
+    pub fn memory(&self) -> f64 {
+        install::memory_bytes() as f64
     }
 
     // MARK: whole-session snapshots (schema/dj-snapshot.v1.schema.json, docs/SNAPSHOTS.md)
