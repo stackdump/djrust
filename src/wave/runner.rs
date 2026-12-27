@@ -4399,7 +4399,7 @@ impl WaveRunner {
         }
         self.current = Some(next);
         self.unplayed = true;
-        self.set_tempo(tempo);
+        self.put_tempo(tempo);
     }
 
     pub fn play(&mut self) {
@@ -4578,6 +4578,25 @@ impl WaveRunner {
     }
 
     pub fn set_tempo(&mut self, bpm: f64) {
+        if !(bpm > 0.0) {
+            return;
+        }
+        if self.anchored() {
+            // the anchor holds the track's own tempo for its length: a tempo asked for meanwhile (a program's
+            // curve, sent again on each bar line) is the one the deck goes on at when it lets go
+            self.fx_start_bpm = bpm;
+            return;
+        }
+        self.put_tempo(bpm);
+    }
+
+    /// Is `NetMacro::TempoAnchor` what holds the tempo now.
+    fn anchored(&self) -> bool {
+        self.tempo_fx == TempoFx::Hold && self.tempo_fx_mask == NetMacro::TempoAnchor.bit()
+    }
+
+    /// The clock at `bpm`, whatever holds it (`set_tempo` is what a caller asks for).
+    fn put_tempo(&mut self, bpm: f64) {
         if !(bpm > 0.0) {
             return;
         }
@@ -4852,7 +4871,7 @@ impl WaveRunner {
         self.fx_start_sample = self.clock[SAMPLES];
         self.fx_dur_samples = ticks.max(1) as f64 * self.clock[SPT];
         if kind == TempoFx::Hold {
-            self.set_tempo(target);
+            self.put_tempo(target);
         }
     }
 
@@ -4863,7 +4882,7 @@ impl WaveRunner {
         let elapsed = self.clock[SAMPLES] - self.fx_start_sample;
         if elapsed >= self.fx_dur_samples {
             self.tempo_fx = TempoFx::None;
-            self.set_tempo(self.fx_start_bpm);
+            self.put_tempo(self.fx_start_bpm);
         } else if self.tempo_fx == TempoFx::Sweep {
             let t = if elapsed / self.fx_dur_samples < 1.0 {
                 elapsed / self.fx_dur_samples
@@ -4874,9 +4893,9 @@ impl WaveRunner {
             let bpm = self.fx_start_bpm + (self.fx_target - self.fx_start_bpm) * eased;
             if self.tempo_sweep_rounds {
                 // Math.max(20, Math.min(300, Math.round(bpm)))
-                self.set_tempo(js_round(bpm).min(300.0).max(20.0));
+                self.put_tempo(js_round(bpm).min(300.0).max(20.0));
             } else {
-                self.set_tempo(bpm);
+                self.put_tempo(bpm);
             }
         }
     }
@@ -4971,7 +4990,7 @@ impl WaveRunner {
         self.macro_hold_ticks = 0;
         if self.tempo_fx != TempoFx::None {
             self.tempo_fx = TempoFx::None;
-            self.set_tempo(self.fx_start_bpm);
+            self.put_tempo(self.fx_start_bpm);
         }
     }
 
