@@ -221,7 +221,11 @@ impl ListenerEq {
             if k.db != want {
                 let d = (want - k.db).clamp(-glide, glide);
                 // the last step lands on the knob's own value
-                let db = if (want - k.db).abs() <= glide { want } else { k.db + d };
+                let db = if (want - k.db).abs() <= glide {
+                    want
+                } else {
+                    k.db + d
+                };
                 k.to(i, db, self.sample_rate);
             }
         }
@@ -232,7 +236,11 @@ impl ListenerEq {
             }
         }
         // a sample that is not a number must not stay in the filters
-        if self.knobs.iter().any(|k| k.z.iter().flatten().any(|z| !z.is_finite())) {
+        if self
+            .knobs
+            .iter()
+            .any(|k| k.z.iter().flatten().any(|z| !z.is_finite()))
+        {
             self.knobs.iter_mut().for_each(|k| k.z = [[0.0; 2]; 2]);
             self.limiter.reset();
             (a, b) = ([0f32; CHUNK], [0f32; CHUNK]);
@@ -356,7 +364,10 @@ mod tests {
         let mut eq = ListenerEq::new(SR);
         eq.set(ListenerEqSettings::new(0.0, -0.04, 0.04)); // under a tenth of a dB is flat
         eq.process(&mut a, &mut b);
-        assert_eq!(a.iter().chain(&b).map(|v| v.to_bits()).collect::<Vec<_>>(), want);
+        assert_eq!(
+            a.iter().chain(&b).map(|v| v.to_bits()).collect::<Vec<_>>(),
+            want
+        );
         let mut pcm: Vec<i16> = (i16::MIN..=i16::MAX).collect();
         let was = pcm.clone();
         eq.process_i16(&mut pcm, 2);
@@ -391,8 +402,12 @@ mod tests {
                 let mut strip = StripEq::new(SR);
                 strip.set(StripKnob::EqLow, v);
                 strip.set(StripKnob::EqHigh, v);
-                let got = 20.0 * (rms(&a[24_000..]) / rms(&sine(f, 48_000, 0.05)[24_000..])).log10();
-                assert!((got - strip.response_db(f)).abs() < 0.02, "{db} dB at {f} Hz: {got}");
+                let got =
+                    20.0 * (rms(&a[24_000..]) / rms(&sine(f, 48_000, 0.05)[24_000..])).log10();
+                assert!(
+                    (got - strip.response_db(f)).abs() < 0.02,
+                    "{db} dB at {f} Hz: {got}"
+                );
             }
         }
     }
@@ -400,14 +415,22 @@ mod tests {
     #[test]
     fn a_boost_stays_under_the_ceiling() {
         for sr in [44_100.0, 48_000.0] {
-            for s in [[9.0, 9.0, 9.0], [9.0, 0.0, 0.0], [0.0, 0.0, 9.0], [-9.0, 9.0, -9.0]] {
+            for s in [
+                [9.0, 9.0, 9.0],
+                [9.0, 0.0, 0.0],
+                [0.0, 0.0, 9.0],
+                [-9.0, 9.0, -9.0],
+            ] {
                 for peak in [0.3, 1.0, 4.0] {
                     let (mut l, mut r) = busy(96_000, peak);
                     let mut eq = ListenerEq::new(sr);
                     eq.restart(ListenerEqSettings::new(s[0], s[1], s[2]));
                     eq.process(&mut l, &mut r);
                     let tp = true_peak::dbtp(&l, Some(&r));
-                    assert!(tp <= PeakLimiter::CEILING_DB, "{s:?} at {peak}, {sr} Hz: {tp:.3} dBTP");
+                    assert!(
+                        tp <= PeakLimiter::CEILING_DB,
+                        "{s:?} at {peak}, {sr} Hz: {tp:.3} dBTP"
+                    );
                 }
             }
         }
@@ -438,7 +461,10 @@ mod tests {
             // +9 on all three adds up to at most +13 dB in between the bands
             let loudest = 0.1 * 10f64.powf(13.0 / 20.0);
             let step = loudest * core::f64::consts::TAU * f / SR * 1.05 + 0.1 / (FADE_SECONDS * SR);
-            let worst = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max) as f64;
+            let worst = l
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max) as f64;
             assert!(worst <= step, "{f} Hz: a step of {worst}, at most {step}");
             let quiet = 0.1 * 10f64.powf(-20.0 / 20.0) / 2f64.sqrt();
             let period = (SR / f) as usize * 2;
@@ -498,7 +524,11 @@ mod tests {
         let mut eq = ListenerEq::new(SR);
         eq.restart(s);
         eq.process(&mut a, &mut b);
-        let mut quad: Vec<f32> = l.iter().zip(&r).flat_map(|(l, r)| [*l, *r, 0.7, -0.7]).collect();
+        let mut quad: Vec<f32> = l
+            .iter()
+            .zip(&r)
+            .flat_map(|(l, r)| [*l, *r, 0.7, -0.7])
+            .collect();
         eq.restart(s);
         eq.process_interleaved(&mut quad, 4);
         for (i, f) in quad.chunks(4).enumerate() {
@@ -511,7 +541,11 @@ mod tests {
         eq.restart(s);
         eq.process_interleaved(&mut mono, 1);
         assert_eq!(mono, m1);
-        let mut pcm: Vec<i16> = l.iter().zip(&r).flat_map(|(l, r)| [l, r].map(|v| (v * 32_767.0) as i16)).collect();
+        let mut pcm: Vec<i16> = l
+            .iter()
+            .zip(&r)
+            .flat_map(|(l, r)| [l, r].map(|v| (v * 32_767.0) as i16))
+            .collect();
         eq.restart(s);
         eq.process_i16(&mut pcm, 2);
         for (i, f) in pcm.chunks(2).enumerate() {
@@ -526,7 +560,10 @@ mod tests {
         for (v, want) in [
             ([-9.0, 4.5, 9.0], [-9.0, 4.5, 9.0]),
             ([-40.0, 0.04, 1e9], [-9.0, 0.0, 9.0]),
-            ([f64::NAN, f64::INFINITY, f64::NEG_INFINITY], [0.0, 9.0, -9.0]),
+            (
+                [f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
+                [0.0, 9.0, -9.0],
+            ),
         ] {
             c.set(ListenerEqSettings::new(v[0], v[1], v[2]));
             assert_eq!(c.get().db(), want);
