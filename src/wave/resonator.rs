@@ -108,6 +108,13 @@ impl Model {
     }
 }
 
+/// The finger's edge on a double bass, which is what is heard of it on a small speaker: 7 dB more round 700 Hz (a bell of Q 0.7).
+fn edge(hz: f64) -> f64 {
+    let (w, a, q) = (hz / 700.0, libm::pow(10.0, 7.0 / 40.0), 0.7);
+    let flat = (1.0 - w * w) * (1.0 - w * w);
+    libm::sqrt((flat + (w * a / q) * (w * a / q)) / (flat + (w / (a * q)) * (w / (a * q))))
+}
+
 /// The voice's knobs. [`Default`] is a plucked string.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
@@ -681,6 +688,7 @@ impl ResonatorLane {
                         continue;
                     }
                     let t = mode_decay(p.decay, r, bright);
+                    let a = if m == Model::Upright { a * edge(f) } else { a };
                     let (y1, y2) = if slid.is_some() && n < v.n_modes { (v.modes[n].y1, v.modes[n].y2) } else { (0.0, 0.0) };
                     let was = v.mode_w[n];
                     v.modes[n] = Mode::default();

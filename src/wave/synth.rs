@@ -294,6 +294,7 @@ fn kit(name: &str) -> Option<Kit> {
         "drums-lofi" => k(0.25, 4.0, 0.15, 0.05),
         // (its voices are [`kit_voice`]'s: these stand where only beats' own are played)
         "drums-606" => k(0.12, 4.0, 0.04, 0.018),
+        "drums-brushes" => k(0.085, 0.8, 0.045, 0.017),
         _ => return None,
     })
 }
@@ -477,13 +478,13 @@ pub fn kit_voice(kind: &str, instrument: &str) -> VoiceSpec {
         }
         // the wood of the stick and a little of the shell
         ("rim", KIT_BRUSHES) => {
-            band(1750.0, 3.5, 0.0006, 0.013, 0.9);
+            band(1900.0, 1.6, 0.0006, 0.013, 0.42);
             v.carrier = "noise+tone".into();
-            v.tone = 1120.0;
+            v.tone = 445.0;
             v.tone_mix = 0.4;
         }
         // noise that swells and stops, with no hard edge
-        ("shaker", KIT_BRUSHES) => band(6400.0, 0.9, 0.016, 0.021, 0.5),
+        ("shaker", KIT_BRUSHES) => band(6400.0, 0.9, 0.016, 0.021, 1.2),
         ("snare" | "openhat" | "crash" | "clap", KIT_BRUSHES) => {
             band(4200.0, 0.5, 0.022, 0.045, 0.3);
             v.carrier = "noise".into();
@@ -493,7 +494,7 @@ pub fn kit_voice(kind: &str, instrument: &str) -> VoiceSpec {
             v.fc = 6200.0;
             v.q = 0.7;
             v.pulse = pulse(0.0012, 0.017);
-            v.level = 0.3;
+            v.level = 0.16;
         }
         _ => {}
     }

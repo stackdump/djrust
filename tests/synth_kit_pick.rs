@@ -120,6 +120,9 @@ fn only_the_brushes_kit_has_a_rim_and_a_shaker() {
         assert!(rms(a) > 1e-4, "sound {i} is silent");
         assert!(sounds[i + 1..].iter().all(|b| a != b), "sound {i} is another's");
     }
+    let mut picked = Project::from_json(&djrust::roll::envelope(&JsonValue::parse(r#"{"tempo":120,"steps":16,"parts":{"snare":{"notes":[[0,37,4,110]],"instrument":"drums"}}}"#).unwrap()).unwrap());
+    picked.set_drum_kit(Some(KIT_BRUSHES));
+    assert!(render(&picked, WaveOptions::extended()) == sounds[0], "a picked kit has its rim too");
     let mut bass = Project::from_json(&djrust::roll::envelope(&JsonValue::parse(r#"{"tempo":120,"steps":16,"parts":{"bass":{"notes":[[0,37,4,110]],"instrument":"bass"}}}"#).unwrap()).unwrap());
     let plain = render(&bass, WaveOptions::extended());
     bass.set_drum_kit(Some(KIT_BRUSHES));
