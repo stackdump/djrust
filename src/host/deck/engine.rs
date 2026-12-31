@@ -103,6 +103,8 @@ pub enum Msg {
     SlotTrick(super::slot_fx::TrickSlot, super::tricks::TrickMsg),
     /// The master bus: trim, glue compressor, loudness, limiter ([`super::master_bus`]).
     MasterBus(crate::fx::master_bus::MasterBusSettings),
+    /// A new track: the auto master's rider starts over.
+    MasterAutoRestart,
 }
 
 /// `Deck.trim`.
@@ -319,6 +321,7 @@ impl Renderer {
             Msg::Aux(m) => self.aux.apply(m, &mut self.strips),
             Msg::Post(p) => self.post.apply(p),
             Msg::MasterBus(s) => self.master_bus.set(s),
+            Msg::MasterAutoRestart => self.master_bus.restart_auto(),
             Msg::Insert(slot, m) => self.inserts.apply(slot, m),
             Msg::SlotTrick(slot, m) => match slot {
                 super::slot_fx::TrickSlot::Input(k) => {
