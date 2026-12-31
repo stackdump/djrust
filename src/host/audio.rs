@@ -30,6 +30,7 @@ use rtrb::RingBuffer;
 
 use std::sync::Arc;
 
+use crate::fx::listener_eq::{ListenerEq, ListenerEqControl};
 use crate::host::deck::cue_resample::{CueConfig, CueMonitor, CueResampler, CueStamp};
 use crate::host::deck::output::{Interleaver, Routing};
 use crate::host::deck::Renderer;
@@ -200,7 +201,7 @@ impl Output {
         routing: Routing,
         cue_device: Option<Output>,
     ) -> Result<Running, HostError> {
-        self.start_source(Source::Owned(renderer), routing, cue_device)
+        self.start_source(Source::Owned(renderer), routing, cue_device, None)
     }
 
     /// [`Output::start`] on a [`SharedRenderer`]: the stream renders whatever the slot holds.
@@ -210,7 +211,18 @@ impl Output {
         routing: Routing,
         cue_device: Option<Output>,
     ) -> Result<Running, HostError> {
-        self.start_source(Source::Shared(slot), routing, cue_device)
+        self.start_source(Source::Shared(slot), routing, cue_device, None)
+    }
+
+    /// [`Output::start_shared`] in stereo, with the listener's EQ ([`crate::fx::listener_eq`]) on
+    /// what this device plays: after everything the renderer does, so nothing recorded, tapped or
+    /// rendered has it. The stream starts with the knobs where `listener` has them, and follows it.
+    pub fn start_shared_with_listener_eq(
+        self,
+        slot: SharedRenderer,
+        listener: Arc<ListenerEqControl>,
+    ) -> Result<Running, HostError> {
+        self.start_source(Source::Shared(slot), Routing::Stereo, None, Some(listener))
     }
 
     fn start_source(
@@ -218,6 +230,7 @@ impl Output {
         renderer: Source,
         routing: Routing,
         cue_device: Option<Output>,
+        listener: Option<Arc<ListenerEqControl>>,
     ) -> Result<Running, HostError> {
         if !routing.fits(self.channels()) {
             return Err(be(format!(
@@ -254,10 +267,10 @@ impl Output {
         let stamp = ring.is_some().then_some((stamp, epoch));
         let stream = match self.format {
             cpal::SampleFormat::F32 => {
-                self.build::<f32>(renderer, routing, ring, stamp, health.clone())?
+                self.build::<f32>(renderer, routing, ring, stamp, health.clone(), listener)?
             }
             cpal::SampleFormat::I16 => {
-                self.build::<i16>(renderer, routing, ring, stamp, health.clone())?
+                self.build::<i16>(renderer, routing, ring, stamp, health.clone(), listener)?
             }
             other => {
                 return Err(be(format!(
@@ -286,6 +299,7 @@ impl Output {
         mut ring: Option<rtrb::Producer<f32>>,
         stamp: Option<(Arc<CueStamp>, std::time::Instant)>,
         health: Arc<StreamHealth>,
+        listener: Option<Arc<ListenerEqControl>>,
     ) -> Result<Stream, HostError>
     where
         T: SizedSample + FromSample<f32> + Send + 'static,
@@ -296,6 +310,11 @@ impl Output {
         let beat = health.clone();
         let rate = self.config.sample_rate as f64;
         let mut last: Option<std::time::Instant> = None;
+        let mut listener = listener.map(|control| {
+            let mut eq = ListenerEq::new(rate);
+            eq.restart(control.get());
+            (control, eq)
+        });
         self.device
             .build_output_stream(
                 self.config,
@@ -331,6 +350,10 @@ impl Output {
                                         scratch[..n].fill(0.0)
                                     }
                                 },
+                            }
+                            if let Some((control, eq)) = &mut listener {
+                                eq.set(control.get());
+                                eq.process_interleaved(&mut scratch[..n], channels);
                             }
                             for (o, s) in data[at..at + n].iter_mut().zip(&scratch[..n]) {
                                 *o = T::from_sample(*s);

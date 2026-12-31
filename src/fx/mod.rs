@@ -15,6 +15,8 @@
 //!   room standing in for Apple's AUReverb2
 //! - [`limiter`], [`true_peak`]: the deck's last stage, a lookahead true-peak limiter
 //!   (`Audio/PeakLimiter.swift`, `Musicality/TruePeak.swift`)
+//! - [`listener_eq`]: the listener's low, mid and high on what a device plays, and a limiter after
+//!   them; at the output, outside every renderer
 //! - [`loop_master`]: the master chain and macros on the loop channel (`Audio/LoopMasterBus.swift`)
 //! - [`time_stretch`]: WSOLA, the offline stretch behind a loop's key lock
 //!   (`Audio/TimeStretch.swift`)
@@ -32,6 +34,7 @@ pub mod brake;
 pub mod catalogue;
 pub mod insert;
 pub mod limiter;
+pub mod listener_eq;
 pub mod loop_fx;
 pub mod loop_master;
 pub mod bus_color;
