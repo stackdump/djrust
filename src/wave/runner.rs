@@ -79,6 +79,9 @@ use crate::voices::drumkits::{gm_note, hold_ms};
 use crate::voices::sampler::velocity_scale;
 use crate::voices::{SamplerSource, VoiceCatalog};
 
+/// The share of its role's room a held string (`Model::held`) takes: a guitar is miked close.
+const HELD_SEND: f64 = 0.25;
+
 const SILENT: f64 = 1e-6;
 /// Two uncorrelated oscillators as loud as one: Swift's own digits (`0.7071`), not 1/sqrt 2.
 #[allow(clippy::approx_constant)]
@@ -2343,6 +2346,10 @@ fn build_lanes(
                 }
                 if space {
                     lane.send = SpaceSpec::send(&key, group);
+                    // (a guitar is close: the room a pad's chord fills would put it at the back of the hall)
+                    if lane.resonator.as_ref().is_some_and(|r| r.held()) {
+                        lane.send *= HELD_SEND;
+                    }
                     if shimmer && SpaceSpec::shimmers(&key, group) {
                         lane.shimmer_send = lane.send;
                     }
@@ -2362,7 +2369,9 @@ fn build_lanes(
                         };
                     // (a voice post chain - lowpass, distortion - runs on the voice sum: one
                     // pan for all)
+                    // (nor do the strings of one guitar stand apart from each other)
                     if spread > 0.0
+                        && !lane.resonator.as_ref().is_some_and(|r| r.held())
                         && lane.is_tonal
                         && !lane.post_on
                         && lane.voice.distortion == 0.0

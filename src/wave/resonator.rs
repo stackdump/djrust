@@ -525,6 +525,11 @@ pub struct ResonatorLane {
 }
 
 impl ResonatorLane {
+    /// Is it an instrument held in the hands (`Model::held`)?
+    pub fn held(&self) -> bool {
+        self.params.model.held()
+    }
+
     /// `poly` voices of `params` at `sr`. Allocates every string line up front.
     pub fn new(params: ResonatorParams, poly: usize, sr: f64) -> ResonatorLane {
         let max_line = (MAX_PERIOD_S * sr) as usize + 4;

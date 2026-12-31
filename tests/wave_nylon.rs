@@ -1,6 +1,8 @@
 //! The nylon string and the double bass (`wave::resonator`, the held bodies): in tune, even from note to note, held for the note's
 //! length, one note at a time.
 
+mod common;
+
 use djrust::pflow::ResKnobs;
 use djrust::wave::resonator::{Model, Play, ResonatorLane, ResonatorParams};
 
@@ -92,4 +94,19 @@ fn a_nail_is_brighter_than_a_thumb_and_the_same_note_is_the_same() {
     let mut l = lane(Model::Nylon, SR);
     let x = play(&mut l, 64, 127.0, 0.1, 2.0, SR);
     assert!(x.iter().all(|v| v.is_finite() && v.abs() < 4.0) && l.voices.iter().all(|v| v.silent()));
+}
+
+/// A pad's chord is spread across the stage; a guitar's comes from where the guitarist sits.
+#[test]
+fn the_strings_of_a_guitar_stand_in_one_place() {
+    let side = |inst: &str| {
+        let params = format!(r#"{{"tempo":120,"steps":16,"parts":{{"harmony":{{"notes":[[0,57,8,100],[0,60,8,100],[0,64,8,100]],"instrument":"{inst}"}}}}}}"#);
+        let p = djrust::Project::from_json(&djrust::roll::envelope(&djrust::json::JsonValue::parse(&params).unwrap()).unwrap());
+        let o = djrust::wave::WaveOptions { musicality: djrust::musicality::fixes::Fixes::STEREO, master: djrust::wave::Master::Linear, ..djrust::wave::WaveOptions::extended() };
+        let (l, r) = common::measure::render_stereo(&p, &o, SR, 1.0);
+        let sum = |k: f32| l.iter().zip(&r).map(|(a, b)| f64::from(a + k * b).powi(2)).sum::<f64>();
+        sum(-1.0) / sum(1.0)
+    };
+    assert!(side("resonator-string") > 0.01, "{}", side("resonator-string"));
+    assert!(side("nylon-string") < 0.01 * side("resonator-string"), "{}", side("nylon-string"));
 }
