@@ -336,7 +336,20 @@ impl AcidKnobs {
         *self == AcidKnobs::default()
     }
 
-    fn from_json(m: &JsonValue) -> AcidKnobs {
+    /// These knobs, with the ones `over` sets in place of theirs.
+    pub fn under(&self, over: &AcidKnobs) -> AcidKnobs {
+        AcidKnobs {
+            cutoff_hz: if over.cutoff_hz > 0 { over.cutoff_hz } else { self.cutoff_hz },
+            res: over.res.or(self.res),
+            env: over.env.or(self.env),
+            accent: over.accent.or(self.accent),
+            drive: over.drive.or(self.drive),
+            tone: over.tone.or(self.tone),
+        }
+    }
+
+    /// The knobs `m` sets (`cutoff` Hz, the others 0..100), each held to its range.
+    pub fn from_json(m: &JsonValue) -> AcidKnobs {
         let num = |k: &str| m.get(k).and_then(JsonValue::as_f64).filter(|v| v.is_finite()).map(libm::round);
         let pct = |k: &str| num(k).map(|v| v.clamp(0.0, 100.0) as u8);
         AcidKnobs {

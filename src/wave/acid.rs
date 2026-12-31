@@ -169,6 +169,12 @@ impl AcidParams {
     }
 }
 
+/// How fast the filter follows a knob turned while it sounds, s (a time constant): no zipper, and no
+/// wait to hear.
+pub const TURN_S: f64 = 0.012;
+/// The most a [`sweep_to`](AcidLane::sweep_to) opens or shuts the filter, octaves.
+pub const SWEEP_OCT: f64 = 8.0;
+
 /// How accented a note of velocity `vel` (1..127) is, 0..1.
 pub fn accent_of(vel: f64) -> f64 {
     ((vel - ACCENT_FROM) / (127.0 - ACCENT_FROM)).clamp(0.0, 1.0)
@@ -277,6 +283,21 @@ pub struct AcidLane {
     drive: f64,
     fc_max: f64,
     chord: u32,
+    /// Knobs turned while the lane plays ([`turn`](Self::turn)): over what each note says.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    over: AcidKnobs,
+    /// Samples the sounding voices still take to reach the turned knobs, and where each is going:
+    /// its cutoff (log2 Hz), envelope depth and feedback.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    turning: u32,
+    #[cfg_attr(feature = "transfer", serde(default))]
+    turn_to: Vec<[f64; 3]>,
+    /// Octaves the filter is moved by, on top of every note's cutoff: now, and where it is going
+    /// ([`sweep_to`](Self::sweep_to)). Both 0: every sample is computed as if there were no such move.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    shift: f64,
+    #[cfg_attr(feature = "transfer", serde(default))]
+    shift_to: f64,
 }
 
 #[inline]
@@ -337,6 +358,39 @@ impl AcidLane {
             drive: DRIVE * (1.0 + DRIVE_MAX * params.drive.clamp(0.0, 1.0)),
             fc_max: 0.45 * sr,
             chord: (CHORD_S * sr) as u32,
+            over: AcidKnobs::default(),
+            turning: 0,
+            turn_to: vec![[0.0; 3]; poly.max(1)],
+            shift: 0.0,
+            shift_to: 0.0,
+        }
+    }
+
+    /// Turn the knobs `knobs` sets while the lane plays: every note from here plays with them in place
+    /// of its own, and the notes sounding get there in some [`TURN_S`] (the cutoff, the resonance and
+    /// the envelope's depth; the accent, the drive and the tone are a note's from its strike). Knobs
+    /// not set stay as they are. Allocation-free.
+    pub fn turn(&mut self, knobs: &AcidKnobs) {
+        self.over = self.over.under(knobs);
+        let p = self.params.with(knobs);
+        for (v, to) in self.voices.iter().zip(self.turn_to.iter_mut()) {
+            // (a knob not turned now goes on to where an earlier turn sent it)
+            let was = if self.turning > 0 { *to } else { [v.log_cutoff, v.env_mod, v.k] };
+            *to = [
+                if knobs.cutoff_hz > 0 { libm::log2(p.cutoff.max(FC_MIN)) } else { was[0] },
+                if knobs.env.is_some() { p.env_mod } else { was[1] },
+                if knobs.res.is_some() { K_MAX * p.resonance.clamp(0.0, 1.0) } else { was[2] },
+            ];
+        }
+        self.turning = (10.0 * TURN_S * self.sr) as u32;
+    }
+
+    /// Move the filter `oct` octaves from every note's cutoff (0: as the notes say), in some
+    /// [`TURN_S`], or at once with `now` (a lane that has not played yet).
+    pub fn sweep_to(&mut self, oct: f64, now: bool) {
+        self.shift_to = if oct.is_finite() { oct.clamp(-SWEEP_OCT, SWEEP_OCT) } else { 0.0 };
+        if now {
+            self.shift = self.shift_to;
         }
     }
 
@@ -390,6 +444,7 @@ impl AcidLane {
     /// A voice's knobs for a note that says `knobs`: the lane's own where it says none, computed
     /// as the lane computes them, so a plain note sounds exactly as it always did.
     fn knobs(&self, knobs: &AcidKnobs) -> (f64, f64, f64, f64, f64, f64, f64) {
+        let knobs = &knobs.under(&self.over);
         if knobs.is_plain() {
             return (self.params.accent, self.log_cutoff, self.params.env_mod, self.k, self.comp, self.drive, self.params.tone);
         }
@@ -415,7 +470,13 @@ impl AcidLane {
             v.peak = peak;
             v.acc = v.acc.max(acc);
             v.gate = gate;
-            (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive, v.tone) = (log_cutoff, env_mod, kk, comp, drive, tone);
+            if self.turning > 0 {
+                // a knob is on its way: the voice that goes on goes on following it
+                self.turn_to[lv] = [log_cutoff, env_mod, kk];
+                (v.drive, v.tone) = (drive, tone);
+            } else {
+                (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive, v.tone) = (log_cutoff, env_mod, kk, comp, drive, tone);
+            }
             lv
         } else {
             // one note at a time: the note before is let go, unless this one is a chord with it
@@ -460,6 +521,7 @@ impl AcidLane {
             v.peak = peak;
             v.gate = gate;
             (v.log_cutoff, v.env_mod, v.k, v.comp, v.drive, v.tone) = (log_cutoff, env_mod, kk, comp, drive, tone);
+            self.turn_to[k] = [log_cutoff, env_mod, kk];
             k
         };
         self.last = Some(k);
@@ -476,6 +538,20 @@ impl AcidLane {
             _ => 0.0,
         };
         self.sweep = flush(self.sweep + (to - self.sweep) * self.sweep_k);
+        if self.turning > 0 {
+            self.turning -= 1;
+            let k = if self.turning == 0 { 1.0 } else { one_pole(TURN_S, self.sr) };
+            for (v, to) in self.voices.iter_mut().zip(&self.turn_to) {
+                v.log_cutoff += (to[0] - v.log_cutoff) * k;
+                v.env_mod += (to[1] - v.env_mod) * k;
+                v.k += (to[2] - v.k) * k;
+                v.comp = 1.0 + COMP * v.k;
+            }
+        }
+        if self.shift != self.shift_to {
+            let d = self.shift_to - self.shift;
+            self.shift = if libm::fabs(d) < 1e-6 { self.shift_to } else { self.shift + d * one_pole(TURN_S, self.sr) };
+        }
     }
 
     /// Is the accent sweep still falling (the lane is not done though its voices are)?
@@ -485,7 +561,7 @@ impl AcidLane {
 
     /// One sample of voice `k`; `bend` multiplies its pitch (vibrato, a nested ring's FM).
     pub fn sample(&mut self, k: usize, bend: f64) -> f64 {
-        let (square, sweep) = (self.square, self.sweep);
+        let (square, sweep, shift) = (self.square, self.sweep, self.shift);
         let v = &mut self.voices[k];
         // pitch: a slide or a pitch drop on its way
         if v.slide_k > 0.0 {
@@ -530,6 +606,7 @@ impl AcidLane {
         // the filter's envelope, and the lane's accent sweep on top
         v.env = flush(v.env * v.env_mul);
         let cv = v.log_cutoff + (v.env_mod + ACCENT_DIRECT * v.acc) * v.env + ACCENT_OCT * sweep;
+        let cv = if shift != 0.0 { cv + shift } else { cv };
         let fc = libm::exp2(cv).clamp(FC_MIN, self.fc_max);
         let g = libm::tan(core::f64::consts::PI * fc * self.inv_sr);
         let gg = g / (1.0 + g);

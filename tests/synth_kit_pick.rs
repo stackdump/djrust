@@ -77,3 +77,26 @@ fn the_parity_path_does_not_read_the_pick() {
             == render(&project("drums"), WaveOptions::default())
     );
 }
+
+/// Note 57 is a crash on the kit that has one, and on every other kit the open hat it always was (note 49).
+#[test]
+fn only_the_606_kit_has_a_crash() {
+    use djrust::wave::synth::KIT_606;
+    let hat = |kit: &str, note: i64, picked: bool| {
+        let own = if picked { "drums" } else { kit };
+        let params = format!(r#"{{"tempo":120,"steps":16,"parts":{{"hihat":{{"notes":[[0,{note},4,110]],"instrument":"{own}"}}}}}}"#);
+        let mut p = Project::from_json(&djrust::roll::envelope(&JsonValue::parse(&params).unwrap()).unwrap());
+        if picked {
+            p.set_drum_kit(Some(kit));
+        }
+        render(&p, WaveOptions::extended())
+    };
+    for kit in synth_drum_kits() {
+        assert!(hat(kit, 57, false) == hat(kit, 49, false), "{kit}'s note 57 is not its open hat");
+    }
+    let (open, crash) = (hat(KIT_606, 49, false), hat(KIT_606, 57, false));
+    let tail = |x: &[f32]| x[(0.3 * SR) as usize..(0.5 * SR) as usize].iter().map(|v| f64::from(v * v)).sum::<f64>();
+    assert!(tail(&crash) > 100.0 * tail(&open), "the crash rings on: {} over {}", tail(&crash), tail(&open));
+    assert!(crash == hat(KIT_606, 57, true), "a picked 606 plays it too");
+    assert!(hat(KIT_606, 42, false) != hat("drums", 42, false));
+}

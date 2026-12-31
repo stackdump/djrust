@@ -293,3 +293,137 @@ fn no_harder_on_the_limiter_than_the_bass() {
         }
     }
 }
+
+// ---- knobs turned while it plays (`WaveRunner::turn_acid`, `sweep_acid`, the `acid` live op)
+
+use djrust::pflow::AcidKnobs;
+
+const LINE: &str = r#"[{"step":0,"note":33,"vel":127},{"step":2,"note":33,"vel":100,"slide":true},{"step":3,"note":45,"vel":100,"glide":60},{"step":6,"note":36,"vel":127},{"step":8,"note":33,"vel":90},{"step":11,"note":40,"vel":127},{"step":14,"note":31,"vel":100}]"#;
+
+fn with_knobs(cutoff: u32, res: u32, env: u32) -> JsonValue {
+    let notes = LINE.replace("\"vel\":", &format!("\"cutoff\":{cutoff},\"res\":{res},\"env\":{env},\"vel\":"));
+    envelope("acid", &notes)
+}
+
+fn turned(cutoff: u16, res: u8, env: u8) -> AcidKnobs {
+    AcidKnobs { cutoff_hz: cutoff, res: Some(res), env: Some(env), ..AcidKnobs::default() }
+}
+
+/// [`render`], with `each(runner, block)` called before every 128-frame block.
+fn driven(env: &JsonValue, seconds: f64, each: impl Fn(&mut WaveRunner, usize)) -> Vec<f32> {
+    let mut r = WaveRunner::new(SR, table_opts());
+    r.load(&Project::from_json(env));
+    r.play();
+    let blocks = (seconds * SR) as usize / 128;
+    let mut out = vec![0f32; blocks * 128];
+    for b in 0..blocks {
+        each(&mut r, b);
+        r.process_at(&mut out[b * 128..(b + 1) * 128], None, 128, (b * 128) as i64);
+    }
+    out
+}
+
+/// How far `a` is from `b`, dB of `b`, over seconds `from..to`.
+fn apart(a: &[f32], b: &[f32], from: f64, to: f64) -> f64 {
+    let (i, j) = (at(from), at(to).min(a.len()));
+    let diff: Vec<f32> = a[i..j].iter().zip(&b[i..j]).map(|(x, y)| x - y).collect();
+    db(rms(&diff).max(1e-12), rms(&b[i..j]))
+}
+
+#[test]
+fn knobs_left_alone_change_no_sample() {
+    let env = with_knobs(400, 70, 30);
+    let plain = driven(&env, 3.0, |_, _| {});
+    assert!(rms(&plain) > 0.01);
+    assert_eq!(plain, driven(&env, 3.0, |r, b| { if b % 7 == 0 { r.sweep_acid(0.0); } }));
+    assert_eq!(plain[..], render(&env, 3.0)[..plain.len()]);
+}
+
+#[test]
+fn a_turned_knob_plays_what_the_same_knob_written_plays() {
+    let (low, high) = (with_knobs(400, 70, 30), with_knobs(1100, 90, 50));
+    let written = driven(&high, 4.0, |_, _| {});
+    let turn = |r: &mut WaveRunner, b: usize| {
+        if b == 100 {
+            assert_eq!(r.turn_acid(None, &turned(1100, 90, 50)), 1);
+        }
+    };
+    let played = driven(&low, 4.0, turn);
+    let before = driven(&low, 4.0, |_, _| {});
+    assert_eq!(played[..100 * 128], before[..100 * 128]);
+    // a note later it is the sound of the written knob, and it is not the old one
+    let d = apart(&played, &written, 1.0, 4.0);
+    assert!(d < -40.0, "{d} dB");
+    assert!(apart(&played, &before, 1.0, 4.0) > -10.0);
+}
+
+#[test]
+fn an_edit_that_writes_the_turn_down_has_no_seam() {
+    // turned mid-bar, then the project with the knob written comes in on the bar line. A load strikes its lanes afresh (their
+    // oscillators start over, turned or not), so what it is held to is the same load over the knob written from the start.
+    let (low, written) = (with_knobs(400, 70, 30), with_knobs(1100, 90, 50));
+    let high = Project::from_json(&written);
+    let load = |r: &mut WaveRunner, b: usize| {
+        if b == 300 {
+            r.load(&high);
+        }
+    };
+    let edited = driven(&low, 6.0, |r, b| {
+        if b == 100 {
+            r.turn_acid(None, &turned(1100, 90, 50));
+        }
+        load(r, b);
+    });
+    let reference = driven(&written, 6.0, load);
+    let d = apart(&edited, &reference, 1.0, 6.0);
+    assert!(d < -40.0, "{d} dB");
+    // and the measure can tell: with no turn before the line it is not that sound
+    assert!(apart(&driven(&low, 6.0, load), &reference, 1.0, 6.0) > -30.0);
+}
+
+#[test]
+fn turns_do_not_click() {
+    let env = with_knobs(300, 60, 30);
+    let jump = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    let (low, high) = (turned(300, 60, 30), turned(1200, 95, 40));
+    let ends = jump(&driven(&env, 3.0, |_, _| {})).max(jump(&driven(&env, 3.0, |r, b| { if b == 0 { r.turn_acid(None, &high); } })));
+    // thrown from end to end every 40 ms: no jump between samples much over the open sound's own
+    let thrown = driven(&env, 3.0, |r, b| {
+        if b % 15 == 0 {
+            r.turn_acid(None, if b % 30 == 0 { &high } else { &low });
+        }
+    });
+    assert!(jump(&thrown) <= ends * 1.25, "{} over {ends}", jump(&thrown));
+}
+
+#[test]
+fn a_sweep_moves_the_filter_by_octaves_and_stays_through_a_load() {
+    let (low, up) = (with_knobs(400, 70, 30), with_knobs(800, 70, 30));
+    let written = driven(&up, 4.0, |_, _| {});
+    let swept = driven(&low, 4.0, |r, b| { if b == 0 { r.sweep_acid(1.0); } });
+    assert!(apart(&swept, &written, 0.5, 4.0) < -40.0);
+    // a project loaded later plays under it: held to the same load an octave up as written
+    let (p, up_p) = (Project::from_json(&low), Project::from_json(&up));
+    let loaded = driven(&low, 6.0, |r, b| {
+        if b == 0 {
+            r.sweep_acid(1.0);
+        }
+        if b == 300 {
+            r.load(&p);
+        }
+    });
+    let reference = driven(&up, 6.0, |r, b| { if b == 300 { r.load(&up_p); } });
+    let d = apart(&loaded, &reference, 0.5, 6.0);
+    assert!(d < -40.0, "{d} dB");
+}
+
+#[test]
+fn the_acid_live_op_reaches_the_deck_and_says_what_it_refuses() {
+    use djrust::host::deck::{engine, EngineConfig};
+    let (mut e, _r) = engine(EngineConfig::new(44_100.0));
+    let v = |s: &str| JsonValue::parse(s).unwrap();
+    e.apply_live_op("acid", &v(r#"{"deck":"B","part":"bass","cutoff":900,"res":80}"#)).unwrap();
+    e.apply_live_op("acid", &v(r#"{"deck":"B","sweep":0.5}"#)).unwrap();
+    assert!(e.apply_live_op("acid", &v(r#"{"deck":"Z","res":3}"#)).is_err());
+    assert!(e.apply_live_op("acid", &v(r#"{"deck":"B"}"#)).is_err());
+}

@@ -12,6 +12,7 @@
 //! | `post` | `on`, `toggle`, `preset` (a name), `chain` (stages, JSON), `step` (±1): the live post chain on the master (docs/POST.md) |
 //! | `inserts` | `target` (a deck, `input:LABEL`, `master`), `effect` + `on` (filter / crush / delay / reverb switched), `param` + `value` (a knob by id, `filter.sweep`, `filter.res`, …, 0..1): the strip's insert chain (`host::deck::inserts`) |
 //! | `effects` | `action` fire / release, `target` (a deck, `Master`, `Wheel`, `input:LABEL`; `deck` also read), `id` (a [`crate::fx::catalogue`] entry), `bars` (1..64) or `latch`: a BeatScript `macro` line ([`super::fire`]) |
+//! | `acid` | `deck` (default A), `part` (a net's id: its role; default every acid part), any of `cutoff` (Hz), `res`, `env`, `accent`, `drive`, `tone` (0..100): the acid voice's knobs turned while it plays, over what the notes say, until the deck's next load. `sweep` (octaves, 0 none): every acid filter on the deck moved, until it is set again |
 //! | `library` | `action` load / play / stop, `id`: a capture-library loop onto the row, looping from the next downbeat, or stopped |
 //!
 //! Each is one match arm: a new method is a name in `LIVE_METHODS` and an arm here.
@@ -112,8 +113,30 @@ impl Engine {
             "target" => self.live_target(p),
             "inserts" => self.live_inserts(p),
             "effects" => self.live_effects(p),
+            "acid" => self.live_acid(p),
             o => Err(format!("no live op {o:?}")),
         }
+    }
+
+    /// The `acid` live op ([module docs](self)).
+    fn live_acid(&mut self, p: &JsonValue) -> Result<(), String> {
+        let deck = p.get("deck").map_or_else(|| String::from("A"), |d| text(d).trim().to_uppercase());
+        if self.index(&deck).is_none() {
+            return Err(format!("no deck {deck:?}"));
+        }
+        let knobs = crate::pflow::AcidKnobs::from_json(p);
+        let sweep = num(p, "sweep").filter(|v| v.is_finite());
+        if knobs.is_plain() && sweep.is_none() {
+            return Err("acid needs a knob (cutoff, res, env, accent, drive, tone) or a sweep".into());
+        }
+        if !knobs.is_plain() {
+            let hash = p.get("part").map(|x| crate::wave::net::str_hash(text(x).trim()));
+            self.command(&deck, super::core::Command::AcidTurn { hash, knobs });
+        }
+        if let Some(oct) = sweep {
+            self.command(&deck, super::core::Command::AcidSweep(oct as f32));
+        }
+        Ok(())
     }
 
     pub(super) fn input_named(&self, label: &str) -> Result<usize, String> {

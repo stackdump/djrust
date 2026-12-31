@@ -2178,6 +2178,10 @@ fn build_lanes(
             {
                 key = "crash".into();
             }
+            // the kit with a crash of its own plays it on note 57
+            if opts.voice_fixes && key == "openhat" && g.nets[ni].note[t] == 57 && synth_kit.as_deref().unwrap_or(&tr.instrument) == super::synth::KIT_606 {
+                key = "crash".into();
+            }
             // `.openHats`: beats voices notes 42-46 as one closed hat
             if voice_open_hats && key == "hat" && g.nets[ni].note[t] == OPEN_HAT_NOTE {
                 key = "openhat".into();
@@ -3730,6 +3734,9 @@ pub struct WaveRunner {
     ticks_in_block: usize,
     /// The current project has not played a step since it went in ([`load_prepared`]).
     unplayed: bool,
+    /// Octaves the acid voices' filters are moved by ([`sweep_acid`](Self::sweep_acid)): the deck's, as its
+    /// strip is, so a song that comes in plays under it.
+    acid_sweep: f64,
     /// Set when a stop-transport control fires.
     stopped: bool,
     /// Report fires and tick anchors into `fires` / `anchors` (off by default; they grow, so this
@@ -3918,6 +3925,7 @@ impl WaveRunner {
             clock: [0.0; 4],
             ticks_in_block: 0,
             unplayed: false,
+            acid_sweep: 0.0,
             stopped: false,
             record_events: false,
             fires: Vec::new(),
@@ -4160,6 +4168,39 @@ impl WaveRunner {
         took
     }
 
+    /// Turn the knobs of the acid lanes while they play ([`AcidLane::turn`](super::acid::AcidLane::turn)): the
+    /// project playing, the one ringing out and the one queued for the next bar, of the net whose id
+    /// hashes to `hash` or of every acid net. A project loaded later plays its own knobs: an edit that
+    /// writes the turned knobs down takes over from here with no seam. Allocation-free. Returns how many
+    /// lanes took it.
+    pub fn turn_acid(&mut self, hash: Option<i32>, knobs: &crate::pflow::AcidKnobs) -> usize {
+        let mut took = 0;
+        for lane in [self.current.as_mut(), self.fading.as_mut(), self.pending.as_mut()].into_iter().flatten().flat_map(|p| p.lanes.iter_mut()) {
+            if hash.is_some_and(|h| super::net::str_hash(&lane.net_id) != h) {
+                continue;
+            }
+            if let Some(a) = lane.acid.as_mut() {
+                a.turn(knobs);
+                took += 1;
+            }
+        }
+        took
+    }
+
+    /// Move the filter of every acid lane `oct` octaves from what its notes say, and of every project
+    /// loaded after, until it is put back (0). Allocation-free. Returns how many lanes took it.
+    pub fn sweep_acid(&mut self, oct: f64) -> usize {
+        self.acid_sweep = if oct.is_finite() { oct } else { 0.0 };
+        let mut took = 0;
+        for (proj, now) in [(self.current.as_mut(), false), (self.fading.as_mut(), false), (self.pending.as_mut(), true)] {
+            for a in proj.into_iter().flat_map(|p| p.lanes.iter_mut()).filter_map(|l| l.acid.as_mut()) {
+                a.sweep_to(self.acid_sweep, now);
+                took += 1;
+            }
+        }
+        took
+    }
+
     /// The vowel positions of the running project's formant lanes: (net id, vowel).
     pub fn vowels(&self) -> Vec<(String, f64)> {
         let Some(p) = self.current.as_ref() else {
@@ -4354,7 +4395,10 @@ impl WaveRunner {
     /// the top. Prepared from another tick (the next bar line, `next_bar_tick`: a retarget that
     /// reached the deck after the project went in but before its first step, as a worker's does)
     /// it waits for the bar line like any other: going in at once would skip the bar.
-    pub fn load_prepared(&mut self, next: WaveProject) {
+    pub fn load_prepared(&mut self, mut next: WaveProject) {
+        if self.acid_sweep != 0.0 {
+            next.lanes.iter_mut().filter_map(|l| l.acid.as_mut()).for_each(|a| a.sweep_to(self.acid_sweep, true));
+        }
         let at_once = self.unplayed
             && next.bar_line_swap
             && self.current.as_ref().is_some_and(|c| {
