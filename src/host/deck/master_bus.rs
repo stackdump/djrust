@@ -4,7 +4,8 @@
 //!
 //! As a live op (`{"op": "master_bus", …}`): `trim` (dB, -12..12), `comp` (0..1, `"on"` = 0.5,
 //! `"off"`), `loudness` (LUFS, or `"off"`), `limit` (dBTP, or `"off"`), the colour stages `tape`
-//! (0..1), `tone` (-1..1, `"dark"`, `"bright"`, `"flat"`) and `noise` (0..1), `reset` (true: the
+//! (0..1), `tone` (-1..1, `"dark"`, `"bright"`, `"flat"`) and `noise` (0..1), `auto` (`"on"`, a genre, `"off"`: the auto master),
+//! `auto_restart` (true: a new track begins, its level rider starts over), `auto_bypass` (the listener's switch), `reset` (true: the
 //! default first: trim 0, comp off, loudness off, limit -1 dBTP, no colour). Only the keys given change.
 //! Traced into the action log and the journal with every key, so an arrangement or a journal
 //! replays it, offline too; an arrangement's start carries it when it is not the default.
@@ -28,6 +29,8 @@ pub struct MasterBusMirror {
     limiter_max_db: AtomicU32,
     comp_max_db: AtomicU32,
     comp_mean_db: AtomicU32,
+    auto_gain_db: AtomicU32,
+    auto_glue_db: AtomicU32,
     limited_frames: AtomicU64,
     frames: AtomicU64,
     latency: AtomicU32,
@@ -53,6 +56,8 @@ impl MasterBusMirror {
         put(&self.limiter_max_db, m.limiter_max_db);
         put(&self.comp_max_db, m.comp_max_db);
         put(&self.comp_mean_db, m.comp_mean_db);
+        put(&self.auto_gain_db, m.auto_gain_db);
+        put(&self.auto_glue_db, m.auto_glue_db);
         self.limited_frames.store(m.limited_frames, Ordering::Relaxed);
         self.frames.store(m.frames, Ordering::Relaxed);
         self.latency.store(bus.latency() as u32, Ordering::Relaxed);
@@ -72,6 +77,8 @@ impl MasterBusMirror {
             frames: self.frames.load(Ordering::Relaxed),
             comp_max_db: get(&self.comp_max_db),
             comp_mean_db: get(&self.comp_mean_db),
+            auto_gain_db: get(&self.auto_gain_db),
+            auto_glue_db: get(&self.auto_glue_db),
         }
     }
 
@@ -92,7 +99,18 @@ impl Engine {
     /// The `master_bus` live op ([module docs](self)).
     pub(crate) fn live_master(&mut self, p: &JsonValue) -> Result<(), String> {
         let s = self.master_bus.with_json(p)?;
-        self.set_master_bus(s);
+        if p.get("auto_restart").and_then(JsonValue::as_bool) != Some(true) {
+            self.set_master_bus(s);
+            return Ok(());
+        }
+        self.master_bus = s;
+        self.send(Msg::MasterBus(s));
+        self.send(Msg::MasterAutoRestart);
+        let mut traced = s.json();
+        if let JsonValue::Object(o) = &mut traced {
+            o.set("auto_restart", JsonValue::Bool(true));
+        }
+        self.note_resolved("master_bus".into(), s.words(), true, "master_bus", traced);
         Ok(())
     }
 
@@ -114,6 +132,9 @@ impl Engine {
         o.set("comp_db", r(m.comp_db));
         o.set("comp_max_db", r(m.comp_max_db));
         o.set("comp_mean_db", r(m.comp_mean_db));
+        o.set("auto_gain_db", r(m.auto_gain_db));
+        o.set("auto_glue_db", r(m.auto_glue_db));
+        o.set("auto_version", JsonValue::str(crate::fx::master_auto::AUTO_VERSION));
         o.set("loudness_gain_db", r(m.loudness_gain_db));
         o.set("short_term_lufs", r(m.short_term_lufs));
         o.set("limiter_db", r(m.limiter_db));
@@ -164,5 +185,27 @@ mod tests {
         assert_eq!(f.master_bus, e.master_bus);
         assert!(e.apply_live_op("master_bus", &JsonValue::parse(r#"{"trim":40}"#).unwrap()).is_err());
         assert!(crate::session::arrangement::LIVE_METHODS.contains(&"master_bus"));
+    }
+
+    /// The auto master over the live op: off by default, set by a word, replayed by the setup ops, and the listener's switch
+    /// outlives a program's `reset`.
+    #[test]
+    fn the_live_op_switches_the_auto_master() {
+        let set = |e: &mut crate::host::deck::engine::Engine, j: &str| e.apply_live_op("master_bus", &JsonValue::parse(j).unwrap());
+        let (mut e, _r) = engine(EngineConfig::new(48000.0));
+        assert_eq!(e.master_bus.auto, None);
+        set(&mut e, r#"{"auto":"acid","auto_restart":true}"#).unwrap();
+        assert_eq!(e.master_bus.auto.map(|a| a.word()), Some("acid"));
+        let ops = e.master_setup_ops();
+        let ArrangeOp::Live { method, params } = &ops[0] else { panic!() };
+        let (mut f, _r2) = engine(EngineConfig::new(48000.0));
+        f.apply_live_op(method, params).unwrap();
+        assert_eq!(f.master_bus, e.master_bus);
+        assert!(set(&mut e, r#"{"auto":"polkacore"}"#).is_err());
+        set(&mut e, r#"{"auto_bypass":true}"#).unwrap();
+        set(&mut e, r#"{"reset":true}"#).unwrap();
+        assert!(e.master_bus.auto_bypass && e.master_bus.auto.is_none());
+        let j = e.master_bus_json();
+        assert_eq!(j.get("auto_version").and_then(|v| v.as_str()), Some(crate::fx::master_auto::AUTO_VERSION));
     }
 }

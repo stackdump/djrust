@@ -2,9 +2,13 @@
 //! the post chain, before the master level (docs/MASTER-BUS.md):
 //!
 //! ```text
-//! colour (tape -> tone -> noise)  ->  trim (dB, ramped)  ->  glue compressor  ->  loudness (short-term LUFS leveler)
+//! auto (off by default)  ->  colour (tape -> tone -> noise)  ->  trim (dB, ramped)  ->  glue compressor  ->  loudness (short-term LUFS leveler)
 //!   ->  true-peak limiter
 //! ```
+//!
+//! - **Auto** ([`super::master_auto`]): the finished sound of a program that sets no master of its own: a fixed EQ by genre,
+//!   the low end in mono, a light glue and a slow, bounded level rider. The other stages follow it as they are set; a `comp`
+//!   or a `loudness` of the program's own takes the place of the auto's.
 //!
 //! - **Colour** ([`super::bus_color`]): `tape` (soft saturation, rounded transients, 0..1), `tone`
 //!   (a tilt, -1 dark .. 1 bright) and `noise` (a hiss bed, 0..1), all off by default. A mix's
@@ -45,6 +49,7 @@ use libm::{exp, log10, pow};
 
 pub use super::limiter::GainTap;
 use super::bus_color::BusColor;
+use super::master_auto::{AutoMaster, AutoProfile};
 use super::limiter::PeakLimiter;
 use crate::json::{JsonObject, JsonValue};
 use crate::musicality::loudness::KWeighting;
@@ -87,6 +92,10 @@ pub struct MasterBusSettings {
     pub tone: f64,
     /// Colour: a hiss bed 0..1 (0: none).
     pub noise: f64,
+    /// The auto master's profile (None: off).
+    pub auto: Option<AutoProfile>,
+    /// The listener's switch: the auto master steps aside whatever the program asks. Not the program's: `reset` leaves it.
+    pub auto_bypass: bool,
 }
 
 impl Default for MasterBusSettings {
@@ -100,6 +109,8 @@ impl Default for MasterBusSettings {
             tape: 0.0,
             tone: 0.0,
             noise: 0.0,
+            auto: None,
+            auto_bypass: false,
         }
     }
 }
@@ -153,6 +164,8 @@ impl MasterBusSettings {
             tape: 0.0,
             tone: 0.0,
             noise: 0.0,
+            auto: None,
+            auto_bypass: false,
         }
     }
 
@@ -166,7 +179,7 @@ impl MasterBusSettings {
     /// Values out of range are refused, not clamped.
     pub fn with_json(&self, p: &JsonValue) -> Result<MasterBusSettings, String> {
         let mut s = if p.get("reset").and_then(JsonValue::as_bool) == Some(true) {
-            MasterBusSettings::default()
+            MasterBusSettings { auto_bypass: self.auto_bypass, ..MasterBusSettings::default() }
         } else {
             *self
         };
@@ -227,8 +240,22 @@ impl MasterBusSettings {
             };
             any = true;
         }
+        if let Some(v) = p.get("auto") {
+            s.auto = match v {
+                JsonValue::Null | JsonValue::Bool(false) => None,
+                JsonValue::Bool(true) => Some(AutoProfile::BROAD),
+                JsonValue::String(t) if t.eq_ignore_ascii_case("off") => None,
+                _ => Some(v.as_str().and_then(AutoProfile::named).ok_or("master_bus: `auto` is \"on\", \"off\" or a genre")?),
+            };
+            any = true;
+        }
+        if let Some(v) = p.get("auto_bypass") {
+            s.auto_bypass = v.as_bool().ok_or("master_bus: `auto_bypass` is true or false")?;
+            any = true;
+        }
+        any |= p.get("auto_restart").is_some();
         if !any && p.get("reset").is_none() {
-            return Err("master_bus: one of trim, comp, loudness, limit, tape, tone, noise or reset".into());
+            return Err("master_bus: one of auto, trim, comp, loudness, limit, tape, tone, noise or reset".into());
         }
         Ok(s)
     }
@@ -244,6 +271,8 @@ impl MasterBusSettings {
             ("tape", JsonValue::Number(self.tape)),
             ("tone", JsonValue::Number(self.tone)),
             ("noise", JsonValue::Number(self.noise)),
+            ("auto", JsonValue::str(self.auto.map_or("off", AutoProfile::word))),
+            ("auto_bypass", JsonValue::Bool(self.auto_bypass)),
         ]))
     }
 
@@ -274,6 +303,9 @@ impl MasterBusSettings {
         if self.noise != d.noise {
             o.set("noise", JsonValue::Number(self.noise));
         }
+        if self.auto != d.auto {
+            o.set("auto", JsonValue::str(self.auto.map_or("off", AutoProfile::word)));
+        }
         (!o.is_empty()).then_some(JsonValue::Object(o))
     }
 
@@ -281,6 +313,13 @@ impl MasterBusSettings {
     /// limit -1 dBTP` (the stages at rest left out; `master bus off` when all are).
     pub fn words(&self) -> alloc::string::String {
         let mut parts: Vec<alloc::string::String> = Vec::new();
+        if let Some(a) = self.auto {
+            parts.push(match (self.auto_bypass, a.genre()) {
+                (true, _) => String::from("auto (switched off by the listener)"),
+                (_, Some(g)) => alloc::format!("auto {}", g.name),
+                _ => String::from("auto"),
+            });
+        }
         if self.tape > 0.0 {
             parts.push(alloc::format!("tape {}", crate::json::js_number_string(self.tape)));
         }
@@ -437,19 +476,25 @@ impl GlueComp {
         gr.min(Self::max_reduction_db(amount))
     }
 
-    fn set(&mut self, amount: f64) {
+    pub(crate) fn set(&mut self, amount: f64) {
         self.amount = amount;
         self.makeup.set(db_to_lin(Self::makeup_db(amount)));
     }
 
+    /// The make-up gain where it is going.
+    pub(crate) fn settle(&mut self) {
+        self.makeup.gain = self.makeup.target;
+        self.makeup.left = 0;
+    }
+
     /// Off and settled: it would change no sample.
-    fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.amount <= 0.0 && self.fast == 0.0 && self.slow == 0.0 && self.makeup.unity()
     }
 
     #[inline]
     /// Compress `l`/`r` in place; each sample's gain is multiplied into `gains` too.
-    fn process(&mut self, l: &mut [f32], r: &mut [f32], gains: &mut [f64]) {
+    pub(crate) fn process(&mut self, l: &mut [f32], r: &mut [f32], gains: &mut [f64]) {
         for i in 0..l.len() {
             let (a, b) = (l[i] as f64, r[i] as f64);
             self.ms += self.det * (0.5 * (a * a + b * b) - self.ms);
@@ -619,6 +664,9 @@ pub struct MasterBusMeter {
     pub frames: u64,
     pub comp_max_db: f64,
     pub comp_mean_db: f64,
+    /// The auto master's rider and glue now: a gain, dB, and a reduction, dB (≥ 0).
+    pub auto_gain_db: f64,
+    pub auto_glue_db: f64,
 }
 
 /// The master bus ([module docs](self)).
@@ -632,9 +680,13 @@ pub struct MasterBus {
     /// between blocks. Off by default.
     tap: GainTap,
     pub tap_gains: VecDeque<f32>,
+    /// What came into the bus, left and right, while [`MasterBus::set_input_tap`] is on; the host takes it between blocks.
+    pub input: (Vec<f32>, Vec<f32>),
+    input_tap: bool,
     /// One chunk's gains before the limiter.
     pre: Vec<f64>,
     settings: MasterBusSettings,
+    auto: AutoMaster,
     color: BusColor,
     trim: Ramp,
     comp: GlueComp,
@@ -667,8 +719,11 @@ impl MasterBus {
             sample_rate,
             tap: GainTap::Off,
             tap_gains: VecDeque::new(),
+            input: (Vec::new(), Vec::new()),
+            input_tap: false,
             pre: vec![1.0; CHUNK],
             settings: MasterBusSettings::bypass(),
+            auto: AutoMaster::new(sample_rate),
             color: BusColor::new(sample_rate),
             trim: Ramp::new(sample_rate, TRIM_RAMP_SECONDS),
             comp: GlueComp::new(sample_rate),
@@ -702,6 +757,7 @@ impl MasterBus {
     /// New settings. Real-time safe.
     pub fn set(&mut self, s: MasterBusSettings) {
         self.settings = s;
+        self.auto.set(s.auto, s.comp <= 0.0, s.loudness.is_none(), s.auto_bypass);
         self.color.set(s.tape, s.tone, s.noise);
         self.trim.set(db_to_lin(s.trim_db.clamp(-TRIM_MAX_DB, TRIM_MAX_DB)));
         self.comp.set(s.comp.clamp(0.0, 1.0));
@@ -720,13 +776,21 @@ impl MasterBus {
         }
     }
 
+    /// A new track begins: the auto master's rider starts over, whatever played before.
+    pub fn restart_auto(&mut self) {
+        self.auto.restart();
+        if !self.started {
+            self.auto.settle();
+        }
+    }
+
     /// Every ramp at its target, the limiter fully in or out.
     fn settle(&mut self) {
         self.color.settle();
         self.trim.gain = self.trim.target;
         self.trim.left = 0;
-        self.comp.makeup.gain = self.comp.makeup.target;
-        self.comp.makeup.left = 0;
+        self.comp.settle();
+        self.auto.settle();
         self.lim_mix = if self.lim_on { 1.0 } else { 0.0 };
     }
 
@@ -741,13 +805,19 @@ impl MasterBus {
 
     /// Nothing to do: every stage at rest and settled.
     pub fn idle(&self) -> bool {
-        self.color.idle() && self.trim.unity() && self.comp.idle() && self.loudness.idle() && !self.lim_on && self.lim_mix == 0.0
+        self.auto.idle() && self.color.idle() && self.trim.unity() && self.comp.idle() && self.loudness.idle() && !self.lim_on && self.lim_mix == 0.0
     }
 
     /// Record or replay the bus's gains for stems ([`MasterBus::tap_gains`]).
     pub fn set_tap(&mut self, tap: GainTap) {
         self.tap = tap;
         self.limiter.tap = tap;
+    }
+
+    /// Keep what comes into the bus ([`MasterBus::input`]): for measuring a mix before its master, offline. Off by default;
+    /// on, it allocates.
+    pub fn set_input_tap(&mut self, on: bool) {
+        self.input_tap = on;
     }
 
     /// The limiter's gain queue (with [`MasterBus::set_tap`]).
@@ -760,6 +830,10 @@ impl MasterBus {
         let n = l.len().min(r.len());
         self.frames += n as u64;
         self.started |= n > 0;
+        if self.input_tap {
+            self.input.0.extend_from_slice(&l[..n]);
+            self.input.1.extend_from_slice(&r[..n]);
+        }
         let replay = self.tap == GainTap::Replay;
         if !replay && self.idle() {
             self.limiter_db = 0.0;
@@ -777,7 +851,8 @@ impl MasterBus {
             let m = (n - at).min(CHUNK);
             let (bl, br) = (&mut l[at..at + m], &mut r[at..at + m]);
             if replay {
-                // the tone (linear: the parts' tones add up to the mix's); not the tape or the hiss
+                // the auto master's EQ and mono low end, and the tone (linear: the parts' tones add up to the mix's); not the tape or the hiss
+                self.auto.linear(bl, br);
                 if !self.color.tone_idle() {
                     self.color.process(bl, br, true);
                 }
@@ -793,11 +868,13 @@ impl MasterBus {
                 at += m;
                 continue;
             }
+            let pre = &mut self.pre[..m];
+            pre.fill(1.0);
+            self.auto.linear(bl, br);
+            self.auto.dynamics(bl, br, pre);
             if !self.color.idle() {
                 self.color.process(bl, br, false);
             }
-            let pre = &mut self.pre[..m];
-            pre.fill(1.0);
             if !self.trim.unity() {
                 for i in 0..m {
                     let g = self.trim.next();
@@ -891,6 +968,8 @@ impl MasterBus {
             frames: self.frames,
             comp_max_db: self.comp_max_db,
             comp_mean_db: if self.comp_frames > 0 { self.comp_sum / self.comp_frames as f64 } else { 0.0 },
+            auto_gain_db: self.auto.ride_db,
+            auto_glue_db: self.auto.glue_db(),
         }
     }
 
@@ -1058,6 +1137,20 @@ mod tests {
     }
 
     #[test]
+    fn the_input_tap_keeps_what_came_in_and_changes_nothing() {
+        let set = MasterBusSettings { auto: AutoProfile::named("acid"), loudness: Some(-9.0), ..Default::default() };
+        let (mut a, mut b) = (MasterBus::new(48000.0, set), MasterBus::new(48000.0, set));
+        b.set_input_tap(true);
+        let x: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.05).sin() * 0.7).collect();
+        let (mut al, mut ar, mut bl, mut br) = (x.clone(), x.clone(), x.clone(), x.clone());
+        a.process(&mut al, &mut ar);
+        b.process(&mut bl, &mut br);
+        assert_eq!((al, ar), (bl, br));
+        assert_eq!(b.input, (x.clone(), x));
+        assert!(a.input.0.is_empty());
+    }
+
+    #[test]
     fn bypass_is_bit_transparent() {
         let n = 20000;
         let (l0, r0) = (noise(n, 21), noise(n, 23));
@@ -1215,5 +1308,188 @@ mod tests {
         assert_eq!(back, s);
         assert_eq!(MasterBusSettings::default().words(), "master limit -1 dBTP");
     }
-}
 
+    // ---- the auto master
+
+    fn auto(word: &str) -> MasterBusSettings {
+        MasterBusSettings { auto: AutoProfile::named(word), ..MasterBusSettings::default() }
+    }
+
+    /// `seconds` of a beat: a thump every half second over a stereo wash, at `gain`.
+    fn beat(seconds: f64, gain: f32) -> (Vec<f32>, Vec<f32>) {
+        let n = (SR * seconds) as usize;
+        let tau = core::f64::consts::TAU;
+        let wash = |seed| {
+            let mut y = 0f32;
+            noise(n, seed).into_iter().map(move |v| { y += 0.2 * (v - y); y }).collect::<Vec<f32>>()
+        };
+        let (a, b) = (wash(3), wash(5));
+        let thump = |i: usize| {
+            let t = (i % 24000) as f64 / SR;
+            (0.8 * libm::sin(tau * 55.0 * t) * libm::exp(-t * 12.0)) as f32
+        };
+        ((0..n).map(|i| gain * (thump(i) + a[i])).collect(), (0..n).map(|i| gain * (thump(i) + b[i])).collect())
+    }
+
+    #[test]
+    fn auto_is_off_by_default_and_says_what_it_is() {
+        let d = MasterBusSettings::default();
+        assert_eq!(d.auto, None);
+        let s = d.with_json(&JsonValue::parse(r#"{"auto":"acid","auto_bypass":true}"#).unwrap()).unwrap();
+        assert_eq!(s.auto.unwrap().word(), "acid");
+        assert_eq!(d.with_json(&s.json()).unwrap(), s);
+        assert_eq!(s.words(), "master auto (switched off by the listener), limit -1 dBTP");
+        // a program's reset leaves the listener's switch where it is
+        let r = s.with_json(&JsonValue::parse(r#"{"reset":true}"#).unwrap()).unwrap();
+        assert_eq!((r.auto, r.auto_bypass), (None, true));
+        assert_eq!(auto("on").delta_json().unwrap().canonical_js(), r#"{"auto":"on"}"#);
+        assert!(d.with_json(&JsonValue::parse(r#"{"auto":"polka"}"#).unwrap()).is_err());
+    }
+
+    #[test]
+    fn auto_is_deterministic_whatever_the_block() {
+        let (l0, r0) = beat(12.0, 0.4);
+        let go = |block| {
+            let (mut l, mut r) = (l0.clone(), r0.clone());
+            run(&mut MasterBus::new(SR, auto("acid")), &mut l, &mut r, block);
+            (l, r)
+        };
+        let a = go(128);
+        assert_eq!(a, go(441));
+        assert_eq!(a, go(4096));
+        assert_ne!(a.0, l0);
+    }
+
+    #[test]
+    fn auto_brings_a_track_to_its_loudness_within_its_bound_and_under_the_ceiling() {
+        for (gain, bounded) in [(0.3f32, false), (0.45, false), (0.9, false), (0.12, true)] {
+            let (mut l, mut r) = beat(60.0, gain);
+            let tail = l.len() - (SR * 15.0) as usize;
+            let was = IntegratedLoudness::lufs(&l[tail..], &r[tail..], SR);
+            run(&mut MasterBus::new(SR, auto("techno")), &mut l, &mut r, 128);
+            let lufs = IntegratedLoudness::lufs(&l[tail..], &r[tail..], SR);
+            if bounded {
+                // so quiet it is meant: past the gate it is left at its own level
+                assert!((lufs - was).abs() < 1.0, "gain {gain}: {was:.1} -> {lufs:.1}");
+            } else {
+                assert!((lufs + 14.0).abs() < 1.5, "gain {gain}: {was:.1} -> {lufs:.1}");
+            }
+            assert!(true_peak::dbtp(&l, Some(&r)) <= -1.0);
+        }
+    }
+
+    #[test]
+    fn auto_keeps_a_breakdown_down() {
+        let (mut l, mut r) = beat(60.0, 0.25);
+        let (a, b) = ((SR * 30.0) as usize, (SR * 45.0) as usize);
+        for i in a..b {
+            l[i] *= 0.3;
+            r[i] *= 0.3;
+        }
+        let step = |l: &[f32], r: &[f32]| {
+            let s = SR as usize;
+            IntegratedLoudness::lufs(&l[a - 8 * s..a], &r[a - 8 * s..a], SR) - IntegratedLoudness::lufs(&l[b - 8 * s..b], &r[b - 8 * s..b], SR)
+        };
+        let was = step(&l, &r);
+        run(&mut MasterBus::new(SR, auto("on")), &mut l, &mut r, 128);
+        assert!(was - step(&l, &r) < 1.5, "{was:.1} LU before, {:.1} after", step(&l, &r));
+    }
+
+    #[test]
+    fn auto_puts_the_low_end_in_mono_and_leaves_a_mono_mix_its_own() {
+        let n = SR as usize * 2;
+        let tone = |hz: f64| (0..n).map(|i| (0.2 * libm::sin(core::f64::consts::TAU * hz * i as f64 / SR)) as f32).collect::<Vec<f32>>();
+        let side = |hz: f64| {
+            let (mut l, mut r) = (tone(hz), tone(hz).iter().map(|x| -x).collect::<Vec<f32>>());
+            let s = MasterBusSettings { comp: 0.0, limit: None, loudness: None, ..auto("on") };
+            let mut bus = MasterBus::new(SR, s);
+            bus.auto.linear(&mut l, &mut r);
+            20.0 * log10(l[n / 2..].iter().fold(0f32, |m, x| m.max(x.abs())) as f64 / 0.2)
+        };
+        assert!(side(40.0) < -18.0, "{}", side(40.0));
+        assert!(side(1000.0).abs() < 0.1);
+        let (mut l, mut r) = (tone(50.0), tone(50.0));
+        MasterBus::new(SR, auto("on")).auto.linear(&mut l, &mut r);
+        assert_eq!(l, tone(50.0));
+        assert_eq!(l, r);
+    }
+
+    #[test]
+    fn stems_replaying_an_auto_mastered_mix_add_up_to_it() {
+        let (l, r) = beat(6.0, 0.2);
+        let (l2, r2) = (noise(l.len(), 21), noise(l.len(), 23));
+        let part = |x: &[f32], g: f32| x.iter().map(|v| v * g).collect::<Vec<f32>>();
+        let (b, c) = (part(&l2, 0.05), part(&r2, 0.05));
+        let sum = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a + b).collect::<Vec<f32>>();
+        let (mut ml, mut mr) = (sum(&l, &b), sum(&r, &c));
+        // a genre's profile (its EQ, where it has one, is linear as the mono low end is)
+        let mut bus = MasterBus::new(SR, auto("acid"));
+        bus.set_tap(GainTap::Record);
+        run(&mut bus, &mut ml, &mut mr, 128);
+        let (g, lim) = (bus.tap_gains.clone(), bus.limiter_tap_gains().clone());
+        let stem = |mut x: Vec<f32>, mut y: Vec<f32>| {
+            let mut bus = MasterBus::new(SR, auto("acid"));
+            bus.set_tap(GainTap::Replay);
+            bus.tap_gains = g.clone();
+            *bus.limiter_tap_gains() = lim.clone();
+            run(&mut bus, &mut x, &mut y, 128);
+            (x, y)
+        };
+        let (s1, s2) = (stem(l, r), stem(b, c));
+        let worst = sum(&s1.0, &s2.0).iter().zip(&ml).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        assert!(worst < 1e-5, "{worst}");
+    }
+
+    #[test]
+    fn the_listeners_switch_takes_auto_out_and_brings_it_back_without_a_click() {
+        let n = (SR * 12.0) as usize;
+        let tone = (0..n).map(|i| (0.1 * libm::sin(core::f64::consts::TAU * 200.0 * i as f64 / SR)) as f32).collect::<Vec<f32>>();
+        let (mut l, mut r) = (tone.clone(), tone.clone());
+        let on = MasterBusSettings { limit: None, ..auto("on") };
+        let off = MasterBusSettings { auto_bypass: true, ..on };
+        let mut bus = MasterBus::new(SR, on);
+        let third = n / 3;
+        run(&mut bus, &mut l[..third], &mut r[..third], 128);
+        let ridden = bus.meter().auto_gain_db;
+        assert!(ridden > 0.5, "{ridden}");
+        bus.set(off);
+        run(&mut bus, &mut l[third..2 * third], &mut r[third..2 * third], 128);
+        assert_eq!(bus.meter().auto_gain_db, 0.0);
+        assert_eq!(l[2 * third - 1000..2 * third], tone[2 * third - 1000..2 * third], "off is the mix as it was");
+        bus.set(on);
+        run(&mut bus, &mut l[2 * third..], &mut r[2 * third..], 128);
+        assert!(bus.meter().auto_gain_db >= ridden, "it comes back where it belongs");
+        let steepest = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+        assert!(steepest < 0.2 * 0.0262 * 2.2, "{steepest}");
+    }
+
+    #[test]
+    fn a_track_sounds_the_same_whatever_auto_mastered_before_it() {
+        let (l0, r0) = beat(10.0, 0.15);
+        let (mut a, mut b) = (l0.clone(), r0.clone());
+        run(&mut MasterBus::new(SR, auto("on")), &mut a, &mut b, 128);
+        let mut bus = MasterBus::new(SR, auto("on"));
+        let (mut x, mut y) = beat(20.0, 0.6);
+        run(&mut bus, &mut x, &mut y, 128);
+        assert!(bus.meter().auto_gain_db < -0.5);
+        // a while of nothing between them (the filters and envelopes run out), then the next track
+        let (mut z, mut w) = (vec![0f32; SR as usize * 20], vec![0f32; SR as usize * 20]);
+        run(&mut bus, &mut z, &mut w, 128);
+        bus.restart_auto();
+        let (mut c, mut d) = (l0, r0);
+        run(&mut bus, &mut c, &mut d, 128);
+        let from = SR as usize / 5;
+        let worst = a[from..].iter().zip(&c[from..]).map(|(p, q)| (p - q).abs()).fold(0f32, f32::max);
+        assert!(worst < 1e-3, "{worst}");
+    }
+
+    #[test]
+    fn a_comp_or_a_loudness_of_the_programs_own_takes_the_place_of_autos() {
+        let (mut l, mut r) = beat(10.0, 0.6);
+        let mut bus = MasterBus::new(SR, MasterBusSettings { comp: 0.5, loudness: Some(-16.0), ..auto("on") });
+        run(&mut bus, &mut l, &mut r, 128);
+        let m = bus.meter();
+        assert_eq!((m.auto_gain_db, m.auto_glue_db), (0.0, 0.0));
+        assert!(m.comp_max_db > 0.0 && m.loudness_gain_db != 0.0);
+    }
+}

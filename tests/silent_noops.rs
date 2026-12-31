@@ -522,3 +522,24 @@ fn the_stinger_names_are_voices_of_their_own() {
         heard.push(x);
     }
 }
+
+// ---- the sub family's names
+
+/// `sub-bass`, `808-bass` and `subdrop` were one sine. The sub is as it was; the 808 and the drop fall onto its note.
+#[test]
+fn the_808_and_the_subdrop_are_not_the_sub() {
+    let note = "[[0,36,8,100]]";
+    let sub = render("sub-bass", note, 1.0);
+    let (e, d) = (render("808-bass", note, 1.0), render("subdrop", note, 1.0));
+    for (name, x) in [("808-bass", &e), ("subdrop", &d)] {
+        assert!((db(x) - db(&sub)).abs() < 8.0, "{name} at {} dB, the sub at {}", db(x), db(&sub));
+    }
+    // cycles a second, off the rising zero crossings: high at first, on the note once the fall is over
+    let sr = SR as usize;
+    let hz = |x: &[f64], from: f64, to: f64| {
+        let x = &x[(from * sr as f64) as usize..(to * sr as f64) as usize];
+        x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f64 / (to - from)
+    };
+    assert!(hz(&d, 0.0, 0.1) > 1.8 * hz(&sub, 0.0, 0.1), "the drop starts high: {}", hz(&d, 0.0, 0.1));
+    assert!((hz(&d, 0.6, 0.95) - hz(&sub, 0.6, 0.95)).abs() < 4.0 && (hz(&e, 0.3, 0.8) - hz(&sub, 0.3, 0.8)).abs() < 4.0, "both end on the note");
+}

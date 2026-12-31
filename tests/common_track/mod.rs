@@ -18,7 +18,7 @@ pub fn swift_options() -> djrust::wave::WaveOptions {
     static TABLE: std::sync::OnceLock<InstrumentTable> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
         let mut t = InstrumentTable::shared().clone();
-        for own in ["airhorn", "booj", "metallic", "noise-hit"] {
+        for own in ["808-bass", "airhorn", "booj", "metallic", "noise-hit", "subdrop"] {
             t.entries.remove(own);
         }
         t

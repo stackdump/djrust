@@ -379,6 +379,34 @@ fn the_macro_record_follows_a_mute_macro() {
     assert!(!(0..graph.nets.len()).any(|i| m.is_net_held_by_macro(i)));
 }
 
+/// The anchor holds the track's own tempo for its whole length, whatever tempo is asked for meanwhile (BeatScript's runtime sends
+/// its curve again on every bar line), and lets go at the last one asked for. It let go at the first.
+#[test]
+fn the_tempo_anchor_holds_and_lets_go_at_the_tempo_asked_for_last() {
+    let sr = 22_050.0;
+    let p = project("techno", 42.0, None);
+    let own = p.tempo;
+    let mut r = Rig::new(sr, 128, WaveOptions::default());
+    r.send(Command::Load(WaveRunner::prepare(&p, sr, &WaveOptions::default(), 0)));
+    r.send(Command::Tempo(160.0));
+    r.send(Command::Play);
+    r.run(20);
+    assert_eq!(r.mirror.tempo(), 160.0);
+    r.send(Command::Macro { m: NetMacro::TempoAnchor, ticks: 16 });
+    r.run(20);
+    assert_eq!(r.mirror.tempo(), own, "it holds the track's own tempo");
+    r.send(Command::Tempo(150.0));
+    r.run(20);
+    assert_eq!(r.mirror.tempo(), own, "and goes on holding it");
+    // a bar at 160 (what it was fired at) is 1.5 s
+    r.run((1.5 * sr / 128.0) as usize);
+    assert_eq!(r.mirror.tempo(), 150.0, "then it is the tempo asked for last");
+    // nothing holds it now
+    r.send(Command::Tempo(140.0));
+    r.run(2);
+    assert_eq!(r.mirror.tempo(), 140.0);
+}
+
 fn net_indices(g: &WaveGraph, role: &str) -> Vec<usize> {
     g.role_net_indices(str_hash(role)).unwrap_or_default()
 }

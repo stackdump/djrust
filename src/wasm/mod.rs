@@ -596,7 +596,7 @@ impl Dj {
         self.engine.apply_live_op(method, &p).map_err(|e| JsError::new(&e))
     }
 
-    /// The master bus (docs/MASTER-BUS.md) as JSON: its settings (`trim_db`, `comp`, `loudness`,
+    /// The master bus (docs/MASTER-BUS.md) as JSON: its settings (`auto`, `trim_db`, `comp`, `loudness`,
     /// `limit`) and what it is doing (`limiter_db`, `limiter_max_db`, `limited_share`, `comp_db`,
     /// `loudness_gain_db`, `short_term_lufs`, `latency_ms`).
     pub fn master_bus(&self) -> String {

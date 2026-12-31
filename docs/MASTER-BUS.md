@@ -6,7 +6,7 @@ djhost and `djctl btw render` drive) and the Android/iOS FFI all play the same s
 
 ```text
 decks -> mix bus -> aux return -> master tricks -> master inserts -> post chain
-      -> MASTER BUS: colour (tape -> tone -> noise) -> trim -> glue compressor -> loudness
+      -> MASTER BUS: auto -> colour (tape -> tone -> noise) -> trim -> glue compressor -> loudness
                      -> true-peak limiter
       -> master level -> meters, taps, output
 ```
@@ -18,6 +18,7 @@ side is `host::deck::master_bus`.
 
 | stage | setting | range | default |
 |---|---|---|---|
+| auto | `auto` (`"on"`, a genre, `"off"`) | see [Auto](#auto-a-finished-sound-for-a-program-that-sets-none) | **off** |
 | trim | `trim` (dB) | -12 .. +12 | 0 (at rest) |
 | glue compressor | `comp` (amount) | 0 .. 1, `"on"` = 0.5, `"off"` = 0 | off |
 | loudness | `loudness` (LUFS target) | -30 .. -6, or `"off"` | **off** |
@@ -63,6 +64,41 @@ state, so it starts the same way on every player the next time it is set. In a s
 pass (below) the tone applies (it is linear, so the parts still add up to it); the tape and the
 hiss do not, so stems add up to the master less the tape's harmonics and the hiss.
 
+### Auto: a finished sound for a program that sets none
+
+`fx::master_auto`, first on the bus. It is off by default here: a host switches it on for a
+program (BeatScript does, for every program that sets no master of its own), and nothing else
+that uses the engine changes.
+
+```text
+EQ (fixed, by genre) -> low end to mono -> glue compressor (light) -> level rider (slow, bounded)
+```
+
+- **EQ**: six bands. Each moves by what the genre's tracks measure outside their target's
+  tolerance, at most 3 dB. It is fixed and never listens to the track, so a track made dark on
+  purpose stays dark. A genre inside its targets has a flat EQ, and so has `"on"` (no known
+  genre). With today's table that is every genre: BeatScript's generator 8 makes them inside.
+  It moves again only if a genre's row in the table falls outside.
+- **Low end to mono**: a 12 dB/octave highpass at 120 Hz on the side signal.
+- **Glue**: the bus's own compressor at 0.25, at most 1.75 dB. A `comp` of the program's own
+  replaces it.
+- **Rider**: one gain toward -14 LUFS, at most 6 dB either way, rising 0.25 dB/s and falling
+  1 dB/s. It follows the track's loudness so far and does not hear passages more than 8 LU under
+  that, so a breakdown stays down. A `loudness` of the program's own replaces it.
+
+The peaks are the bus limiter's, at its ceiling, as before.
+
+Settings: `auto` is `"on"`, `"off"` or a genre of `fx::master_targets::GENRES`. `auto_restart: true`
+says that a new track starts: the rider forgets the one before. `auto_bypass` is the listener's
+own switch: it holds the stage off whatever the program says, and `reset` leaves it alone.
+The meter adds `auto_gain_db`, `auto_glue_db` and `auto_version`. `AUTO_VERSION` names the
+sound: a host that caches rendered audio keys it by that.
+
+**The targets are one table**, `fx::master_targets`: tone by band, stereo width, the width of the low
+end, bass to kick, section steps, loudness and true peak, by genre, with where each number comes from.
+The stage and anything that judges a mix read the same table. Change a number there, bump
+`AUTO_VERSION`, and both follow.
+
 The master level comes after the bus and can only turn the master down (it is clamped to at
 most 1), so the ceiling holds at the output.
 
@@ -72,8 +108,8 @@ the glides have settled the bus returns without touching a sample.
 ## Control
 
 - Live op `master_bus` (`Engine::apply_live_op("master_bus", …)`, `Dj.live_op` in WASM, the control
-  socket): the keys `trim`, `comp`, `loudness`, `limit`, `tape`, `tone` and `noise` change only what they name, and
-  `reset: true` restores the defaults first. It is traced into the action log and the
+  socket): the keys `auto`, `auto_bypass`, `trim`, `comp`, `loudness`, `limit`, `tape`, `tone` and `noise` change only
+  what they name, and `reset: true` restores the defaults first (all but `auto_bypass`). It is traced into the action log and the
   journal, so a replay or an offline render plays it. When an arrangement's start differs
   from the default, the start carries it as one `master_bus` op, inside the snapshot's `post`
   group.
@@ -93,7 +129,7 @@ the glides have settled the bus returns without touching a sample.
 An offline render that makes one pass per part (with the other parts muted) can make the
 parts add up to the bussed master with the bus's gain tap, as with a deck limiter's
 `GainTap`. Reach the bus with `Renderer::master_bus_mut()`. In the full mix's pass,
-`set_tap(GainTap::Record)`: the bus queues the gain its trim, compressor and loudness stage
+`set_tap(GainTap::Record)`: the bus queues the gain its auto glue and rider, trim, compressor and loudness stage
 gave each sample in `tap_gains`, and its limiter queues its own in `limiter_tap_gains()`.
 In each part's pass, `set_tap(GainTap::Replay)`, and feed both queues back in the same
 order: the bus applies the recorded gains instead of measuring the part. The host drains or
@@ -121,5 +157,9 @@ program's first master lines apply from its first sample.
 - block size does not change the output;
 - switching the limiter crossfades;
 - parts that replay the mix's gains add up to the master (to 1e-4).
+
+`fx::master_auto` and `fx::master_targets` test the auto stage: off by default and transparent, level tracks
+met, a breakdown kept down, the low end mono, the ceiling held at 44.1 kHz and 48 kHz, the same samples
+whatever the block size, and stems that still add up.
 
 `host::deck::master_bus` tests that the live op sets the bus and replays it.
