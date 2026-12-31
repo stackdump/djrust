@@ -5287,6 +5287,7 @@ impl WaveRunner {
                 step: graph.tick,
             };
             let groove = ctx.active();
+            let ahead_ms = graph.project.ahead;
             let (held, groove_next) = (&mut self.held, &mut self.groove_next);
             let duck_hold = &mut self.duck_hold;
             let samples = &mut self.sample_notes;
@@ -5304,8 +5305,12 @@ impl WaveRunner {
                     }
                     let note = played_note(harmony.as_ref(), &lanes[li], n, t, ctx.step);
                     let e = n.expr.get(t).copied().unwrap_or_default();
-                    // a note's own `late` (a part's swing), samples after the step, on top of the groove
-                    let late = f64::from(e.late) / 100.0 * spt;
+                    // a note's own `late` (a part's swing) and `nudge` (a hand's timing), samples after the step, on top
+                    // of the groove; a project held back (`ahead`) has room for a nudge below 0
+                    let mut late = f64::from(e.late) / 100.0 * spt;
+                    if e.nudge != 0 || ahead_ms > 0.0 {
+                        late = (late + (ahead_ms + f64::from(e.nudge)) / 1000.0 * sr).max(0.0);
+                    }
                     if e.ratchet >= 2 || e.flam || e.offset > 0 {
                         // A ratchet, a flam or an offset (a cross-rhythm's note between the
                         // sixteenths): its strikes, each an offset (samples from the step, the

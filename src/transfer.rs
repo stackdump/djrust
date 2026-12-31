@@ -524,6 +524,7 @@ pub fn project_shell(p: &crate::pflow::Project) -> crate::pflow::Project {
         tempo: p.tempo,
         swing: p.swing,
         humanize: p.humanize,
+        ahead: p.ahead,
         root_note: p.root_note,
         scale_name: p.scale_name.clone(),
         bars: p.bars,

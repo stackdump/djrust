@@ -239,7 +239,17 @@ pub struct NoteExpr {
     /// part's off sixteenths (a hat that swings over a straight clap). 0 is on the step.
     #[cfg_attr(feature = "transfer", serde(default))]
     pub late: u8,
+    /// `"nudge": ms` ([`NUDGE_MS`]): a hand's own timing, milliseconds after the note's place (or
+    /// before it, below 0), whatever the tempo: BeatScript's `late=` and `strum=` on a part. A note can
+    /// only come early by as much as the project is held back ([`Project::ahead`]). 0 is on its place.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub nudge: i16,
 }
+
+/// The range of a note's `nudge`, ms.
+pub const NUDGE_MS: (i16, i16) = (-50, 500);
+/// The most a project's `ahead` is, ms: as far as a note may come early.
+pub const AHEAD_MS: f64 = 50.0;
 
 /// What strikes a resonator: a burst of noise, or an impulse (a mallet, a pick's click).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -428,6 +438,11 @@ impl NoteExpr {
                 .filter(|v| v.is_finite())
                 .map_or(0, |v| libm::round(v).clamp(f64::from(NOTE_GAIN_DB.0), f64::from(NOTE_GAIN_DB.1)) as i8),
             late: num("late", 100.0) as u8,
+            nudge: m
+                .get("nudge")
+                .and_then(JsonValue::as_f64)
+                .filter(|v| v.is_finite())
+                .map_or(0, |v| libm::round(v).clamp(f64::from(NUDGE_MS.0), f64::from(NUDGE_MS.1)) as i16),
         }
     }
 
@@ -461,6 +476,9 @@ impl NoteExpr {
         }
         if self.late > 0 {
             midi.set("late", JsonValue::int(i64::from(self.late)));
+        }
+        if self.nudge != 0 {
+            midi.set("nudge", JsonValue::int(i64::from(self.nudge)));
         }
     }
 }
@@ -620,6 +638,10 @@ pub struct Project {
     pub tempo: f64,
     pub swing: f64,
     pub humanize: f64,
+    /// `"ahead": ms` (0 to [`AHEAD_MS`]): every note of the project is held back this long, so that one
+    /// with a negative [`NoteExpr::nudge`] can sound before the others on its step. Written only when set.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    pub ahead: f64,
     pub root_note: Option<i64>,
     pub scale_name: String,
     pub bars: Option<i64>,
@@ -640,6 +662,7 @@ impl Default for Project {
             tempo: 120.0,
             swing: 0.0,
             humanize: 0.0,
+            ahead: 0.0,
             root_note: None,
             scale_name: String::new(),
             bars: None,
@@ -886,6 +909,7 @@ impl Project {
             tempo: get_float(d, "tempo", 120.0),
             swing: get_float(d, "swing", 0.0),
             humanize: get_float(d, "humanize", 0.0),
+            ahead: Some(get_float(d, "ahead", 0.0)).filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(0.0, AHEAD_MS)),
             scale_name: get_string(d, "scaleName", ""),
             ..Default::default()
         };
@@ -1028,6 +1052,9 @@ impl Project {
         }
         if self.humanize > 0.0 {
             r.set("humanize", self.humanize.into());
+        }
+        if self.ahead > 0.0 {
+            r.set("ahead", self.ahead.into());
         }
         if let Some(root) = self.root_note {
             r.set("rootNote", root.into());
@@ -1295,6 +1322,9 @@ impl Project {
         }
         if self.humanize > 0.0 {
             r.set("humanize", self.humanize.into());
+        }
+        if self.ahead > 0.0 {
+            r.set("ahead", self.ahead.into());
         }
         let mut n = JsonObject::new();
         let mut ids: Vec<&String> = self.nets.keys().iter().collect();

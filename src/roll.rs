@@ -108,7 +108,7 @@ fn int(v: Option<&JsonValue>) -> Option<i64> {
 }
 
 /// `PianoRoll.envelope`. `params`:
-/// `{name?, tempo?, swing?, steps?, inspiredBy?, brief?, layers?, key?, parts: {role:
+/// `{name?, tempo?, swing?, ahead?, steps?, inspiredBy?, brief?, layers?, key?, parts: {role:
 /// {instrument?, notes}}}`. A part may also say `pan` (-1 left ... +1 right: the net plays there,
 /// `Track::pan`), and `role` when its id is not the role's (a second part of the role: it has the
 /// role's channel and instrument, and plays like the role's own part, panned the other way). A note is
@@ -360,6 +360,10 @@ pub fn envelope(params: &JsonValue) -> Result<JsonValue, PianoRollError> {
     }
     if let Some(s) = params.get("swing").and_then(JsonValue::as_f64) {
         env.set("swing", JsonValue::Number(s));
+    }
+    // how long every note is held back, ms, so that one with a negative `nudge` can be early
+    if let Some(a) = params.get("ahead").and_then(JsonValue::as_f64).filter(|a| *a > 0.0) {
+        env.set("ahead", JsonValue::Number(a.min(crate::pflow::AHEAD_MS)));
     }
     // the key the author said it is in (`djKey`): layer moves pick tonal loops that fit it
     if let Some(k) = params

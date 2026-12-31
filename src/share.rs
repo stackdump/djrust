@@ -102,7 +102,7 @@ impl Share {
                 ov.set(key, v.clone());
             }
         }
-        for key in ["tempo", "swing", "humanize"] {
+        for key in ["tempo", "swing", "humanize", "ahead"] {
             if let Some(v @ JsonValue::Number(_)) = get(key) {
                 ov.set(key, v.clone());
             }
@@ -289,6 +289,9 @@ impl Share {
             "humanize",
             ov("humanize").cloned().unwrap_or(JsonValue::int(0)),
         );
+        if let Some(a) = ov("ahead") {
+            proj.set("ahead", a.clone());
+        }
         proj.set("nets", nets.clone());
         if let Some(m) = ov("initialMutes").filter(|m| m.is_truthy()) {
             proj.set("initialMutes", m.clone());
