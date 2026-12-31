@@ -401,6 +401,15 @@ pub fn drum_voice(kind: &str, instrument: &str) -> VoiceSpec {
 /// ([`kit_voice`]): on every other kit it is the open hat it always was.
 pub const KIT_606: &str = "drums-606";
 
+/// A small acoustic kit of the app's own: a soft low kick, a brush for a snare and an open hat, and two sounds no other kit has, a
+/// stick laid across the drum ([`RIM_NOTE`]) and a shaker ([`SHAKER_NOTE`]). On every other kit those two are what their notes always
+/// were, the snare and the closed hat.
+pub const KIT_BRUSHES: &str = "drums-brushes";
+/// General MIDI's side stick.
+pub const RIM_NOTE: i64 = 37;
+/// General MIDI's pedal hat, which every kit here plays as a closed hat.
+pub const SHAKER_NOTE: i64 = 44;
+
 /// [`drum_voice`] as the app plays it (`WaveOptions::voice_fixes`; the parity path keeps beats'
 /// own): the kits beats leaves alike told apart. beats gives a kit a kick, a snare length and a hat
 /// length, so every kit has one clap, and `drums-lofi` the default kit's snare and hats. Here each
@@ -458,6 +467,33 @@ pub fn kit_voice(kind: &str, instrument: &str) -> VoiceSpec {
             v.q = q;
             v.pulse = pulse(0.0005, decay);
             v.level = level;
+        }
+        ("kick", KIT_BRUSHES) => {
+            v.f0 = 92.0;
+            v.f1 = 54.0;
+            v.sweep_tau = 0.02;
+            v.pulse = pulse(0.0012, 0.085);
+            v.level = 0.5;
+        }
+        // the wood of the stick and a little of the shell
+        ("rim", KIT_BRUSHES) => {
+            band(1750.0, 3.5, 0.0006, 0.013, 0.9);
+            v.carrier = "noise+tone".into();
+            v.tone = 1120.0;
+            v.tone_mix = 0.4;
+        }
+        // noise that swells and stops, with no hard edge
+        ("shaker", KIT_BRUSHES) => band(6400.0, 0.9, 0.016, 0.021, 0.5),
+        ("snare" | "openhat" | "crash" | "clap", KIT_BRUSHES) => {
+            band(4200.0, 0.5, 0.022, 0.045, 0.3);
+            v.carrier = "noise".into();
+        }
+        ("hat", KIT_BRUSHES) => {
+            v.filter = "highpass".into();
+            v.fc = 6200.0;
+            v.q = 0.7;
+            v.pulse = pulse(0.0012, 0.017);
+            v.level = 0.3;
         }
         _ => {}
     }

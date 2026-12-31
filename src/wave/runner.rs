@@ -2182,6 +2182,14 @@ fn build_lanes(
             if opts.voice_fixes && key == "openhat" && g.nets[ni].note[t] == 57 && synth_kit.as_deref().unwrap_or(&tr.instrument) == super::synth::KIT_606 {
                 key = "crash".into();
             }
+            // the small acoustic kit's stick on the rim and its shaker (a snare and a closed hat on every other kit)
+            if opts.voice_fixes && matches!(key.as_str(), "snare" | "hat") && synth_kit.as_deref().unwrap_or(&tr.instrument) == super::synth::KIT_BRUSHES {
+                key = match g.nets[ni].note[t] {
+                    super::synth::RIM_NOTE => "rim".into(),
+                    super::synth::SHAKER_NOTE => "shaker".into(),
+                    _ => key,
+                };
+            }
             // `.openHats`: beats voices notes 42-46 as one closed hat
             if voice_open_hats && key == "hat" && g.nets[ni].note[t] == OPEN_HAT_NOTE {
                 key = "openhat".into();
@@ -2825,6 +2833,7 @@ fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, steps:
             glide_ms: f64::from(e.glide_ms),
             drop: f64::from(e.pitch_drop),
             drop_ms: PITCH_DROP_MS,
+            hold: dur_ms / 1000.0,
         };
         let v = r.strike_play(note, libm::round(w * 127.0).max(1.0), e.decay_ms, &e.res, lane.last_voice, &play);
         lane.last_voice = Some(v);

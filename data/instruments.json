@@ -399,6 +399,20 @@
    },
    "level": 0.856
   },
+  "nylon-string": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "nylon"
+   },
+   "level": 0.55
+  },
+  "upright-bass": {
+   "engine": "resonator",
+   "resonator": {
+    "model": "upright"
+   },
+   "level": 0.4
+  },
   "airhorn": {
    "wave": "square",
    "attack": 0.012,
