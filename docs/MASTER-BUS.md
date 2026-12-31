@@ -77,7 +77,8 @@ EQ (fixed, by genre) -> low end to mono -> glue compressor (light) -> level ride
 - **EQ**: six bands. Each moves by what the genre's tracks measure outside their target's
   tolerance, at most 3 dB. It is fixed and never listens to the track, so a track made dark on
   purpose stays dark. A genre inside its targets has a flat EQ, and so has `"on"` (no known
-  genre). With today's table it moves only `acid` and `trap`.
+  genre). With today's table that is every genre: BeatScript's generator 8 makes them inside.
+  It moves again only if a genre's row in the table falls outside.
 - **Low end to mono**: a 12 dB/octave highpass at 120 Hz on the side signal.
 - **Glue**: the bus's own compressor at 0.25, at most 1.75 dB. A `comp` of the program's own
   replaces it.

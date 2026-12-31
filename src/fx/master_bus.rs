@@ -680,6 +680,9 @@ pub struct MasterBus {
     /// between blocks. Off by default.
     tap: GainTap,
     pub tap_gains: VecDeque<f32>,
+    /// What came into the bus, left and right, while [`MasterBus::set_input_tap`] is on; the host takes it between blocks.
+    pub input: (Vec<f32>, Vec<f32>),
+    input_tap: bool,
     /// One chunk's gains before the limiter.
     pre: Vec<f64>,
     settings: MasterBusSettings,
@@ -716,6 +719,8 @@ impl MasterBus {
             sample_rate,
             tap: GainTap::Off,
             tap_gains: VecDeque::new(),
+            input: (Vec::new(), Vec::new()),
+            input_tap: false,
             pre: vec![1.0; CHUNK],
             settings: MasterBusSettings::bypass(),
             auto: AutoMaster::new(sample_rate),
@@ -809,6 +814,12 @@ impl MasterBus {
         self.limiter.tap = tap;
     }
 
+    /// Keep what comes into the bus ([`MasterBus::input`]): for measuring a mix before its master, offline. Off by default;
+    /// on, it allocates.
+    pub fn set_input_tap(&mut self, on: bool) {
+        self.input_tap = on;
+    }
+
     /// The limiter's gain queue (with [`MasterBus::set_tap`]).
     pub fn limiter_tap_gains(&mut self) -> &mut VecDeque<f32> {
         &mut self.limiter.tap_gains
@@ -819,6 +830,10 @@ impl MasterBus {
         let n = l.len().min(r.len());
         self.frames += n as u64;
         self.started |= n > 0;
+        if self.input_tap {
+            self.input.0.extend_from_slice(&l[..n]);
+            self.input.1.extend_from_slice(&r[..n]);
+        }
         let replay = self.tap == GainTap::Replay;
         if !replay && self.idle() {
             self.limiter_db = 0.0;
@@ -1122,6 +1137,20 @@ mod tests {
     }
 
     #[test]
+    fn the_input_tap_keeps_what_came_in_and_changes_nothing() {
+        let set = MasterBusSettings { auto: AutoProfile::named("acid"), loudness: Some(-9.0), ..Default::default() };
+        let (mut a, mut b) = (MasterBus::new(48000.0, set), MasterBus::new(48000.0, set));
+        b.set_input_tap(true);
+        let x: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.05).sin() * 0.7).collect();
+        let (mut al, mut ar, mut bl, mut br) = (x.clone(), x.clone(), x.clone(), x.clone());
+        a.process(&mut al, &mut ar);
+        b.process(&mut bl, &mut br);
+        assert_eq!((al, ar), (bl, br));
+        assert_eq!(b.input, (x.clone(), x));
+        assert!(a.input.0.is_empty());
+    }
+
+    #[test]
     fn bypass_is_bit_transparent() {
         let n = 20000;
         let (l0, r0) = (noise(n, 21), noise(n, 23));
@@ -1393,7 +1422,7 @@ mod tests {
         let (b, c) = (part(&l2, 0.05), part(&r2, 0.05));
         let sum = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a + b).collect::<Vec<f32>>();
         let (mut ml, mut mr) = (sum(&l, &b), sum(&r, &c));
-        // acid: the profile with an EQ
+        // a genre's profile (its EQ, where it has one, is linear as the mono low end is)
         let mut bus = MasterBus::new(SR, auto("acid"));
         bus.set_tap(GainTap::Record);
         run(&mut bus, &mut ml, &mut mr, 128);

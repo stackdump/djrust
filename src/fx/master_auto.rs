@@ -73,18 +73,17 @@ impl AutoProfile {
 
     /// The EQ, dB a band.
     pub fn eq_db(self) -> [f64; 6] {
-        let mut eq = [0.0; 6];
-        if let Some(g) = self.genre() {
-            for (b, e) in eq.iter_mut().enumerate() {
-                *e = (-g.targets.outside(b, g.made[b])).clamp(-EQ_MAX_DB, EQ_MAX_DB);
-            }
-        }
-        eq
+        self.genre().map_or([0.0; 6], eq_for)
     }
 
     fn lufs(self) -> f64 {
         self.genre().map_or(targets::BROAD, |g| g.targets).lufs
     }
+}
+
+/// What brings the tracks of a genre inside its targets, dB a band.
+fn eq_for(g: &targets::Genre) -> [f64; 6] {
+    core::array::from_fn(|b| 0.0 - g.targets.outside(b, g.made[b]).clamp(-EQ_MAX_DB, EQ_MAX_DB))
 }
 
 /// A second-order section, both channels.
@@ -419,8 +418,14 @@ mod tests {
 
     #[test]
     fn the_eq_brings_a_genre_inside_its_targets_and_never_moves_more_than_its_bound() {
-        for (i, g) in GENRES.iter().enumerate() {
-            let eq = AutoProfile(i as u8 + 1).eq_db();
+        // what the generator makes now is inside; what it made before (gen@7's acid and trap), and a genre far out, are not
+        let was = |name: &str, made: [f64; 6]| targets::Genre { made, ..*targets::genre(name).unwrap() };
+        let old = [was("acid", [-5.2, -5.3, -7.1, -8.3, -13.3, -17.3]), was("trap", [-3.4, -3.8, -11.3, -14.0, -20.6, -21.9]), was("house", [0.0, 0.0, 0.0, 0.0, 0.0, -60.0])];
+        for g in &old {
+            assert!(eq_for(g).iter().any(|e| *e != 0.0), "{}", g.name);
+        }
+        for g in GENRES.iter().chain(&old) {
+            let eq = eq_for(g);
             for b in 0..6 {
                 let was = g.targets.outside(b, g.made[b]);
                 assert!(eq[b].abs() <= EQ_MAX_DB, "{} band {b}: {}", g.name, eq[b]);
