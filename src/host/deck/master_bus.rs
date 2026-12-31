@@ -4,9 +4,9 @@
 //!
 //! As a live op (`{"op": "master_bus", …}`): `trim` (dB, -12..12), `comp` (0..1, `"on"` = 0.5,
 //! `"off"`), `loudness` (LUFS, or `"off"`), `limit` (dBTP, or `"off"`), the colour stages `tape`
-//! (0..1), `tone` (-1..1, `"dark"`, `"bright"`, `"flat"`) and `noise` (0..1), `auto` (`"on"`, a genre, `"off"`: the auto master),
+//! (0..1), `tone` (-1..1, `"dark"`, `"bright"`, `"flat"`) and `noise` (0..1), the EQ `low`, `mid`, `high` (dB, -9..9), `auto` (`"on"`, a genre, `"off"`: the auto master),
 //! `auto_restart` (true: a new track begins, its level rider starts over), `auto_bypass` (the listener's switch), `reset` (true: the
-//! default first: trim 0, comp off, loudness off, limit -1 dBTP, no colour). Only the keys given change.
+//! default first: trim 0, comp off, loudness off, limit -1 dBTP, no colour, a flat EQ). Only the keys given change.
 //! Traced into the action log and the journal with every key, so an arrangement or a journal
 //! replays it, offline too; an arrangement's start carries it when it is not the default.
 
@@ -174,10 +174,11 @@ mod tests {
         let (mut e, _r) = engine(EngineConfig::new(48000.0));
         assert_eq!(e.master_bus, MasterBusSettings::default());
         assert!(e.master_setup_ops().is_empty());
-        let p = JsonValue::parse(r#"{"trim":2,"comp":"on","loudness":-14,"limit":-1.5}"#).unwrap();
+        let p = JsonValue::parse(r#"{"trim":2,"comp":"on","loudness":-14,"limit":-1.5,"low":3,"high":-2}"#).unwrap();
         e.apply_live_op("master_bus", &p).unwrap();
         assert_eq!(e.master_bus.trim_db, 2.0);
         assert_eq!(e.master_bus.limit, Some(-1.5));
+        assert_eq!(e.master_bus.eq_db, [3.0, 0.0, -2.0]);
         let ops = e.master_setup_ops();
         let ArrangeOp::Live { method, params } = &ops[0] else { panic!() };
         let (mut f, _r2) = engine(EngineConfig::new(48000.0));

@@ -41,6 +41,7 @@ pub mod bus_color;
 pub mod master_auto;
 pub mod master_bus;
 pub mod master_chain;
+pub mod master_eq;
 pub mod master_macro;
 pub mod master_targets;
 pub mod periodic_wave;
