@@ -7,7 +7,7 @@ djhost and `djctl btw render` drive) and the Android/iOS FFI all play the same s
 ```text
 decks -> mix bus -> aux return -> master tricks -> master inserts -> post chain
       -> MASTER BUS: auto -> colour (tape -> tone -> noise) -> trim -> glue compressor -> loudness
-                     -> true-peak limiter
+                     -> EQ (low, mid, high) -> true-peak limiter
       -> master level -> meters, taps, output
 ```
 
@@ -22,6 +22,7 @@ side is `host::deck::master_bus`.
 | trim | `trim` (dB) | -12 .. +12 | 0 (at rest) |
 | glue compressor | `comp` (amount) | 0 .. 1, `"on"` = 0.5, `"off"` = 0 | off |
 | loudness | `loudness` (LUFS target) | -30 .. -6, or `"off"` | **off** |
+| EQ | `low`, `mid`, `high` (dB) | -9 .. +9 each | 0 (at rest) |
 | true-peak limiter | `limit` (dBTP ceiling) | -12 .. 0, or `"off"` | **on at -1 dBTP** |
 | colour: tape | `tape` (amount) | 0 .. 1, `"off"` = 0 | off |
 | colour: tone | `tone` (tilt) | -1 (dark) .. 1 (bright), `"dark"` = -0.5, `"bright"` = 0.5, `"flat"` = 0 | flat |
@@ -36,6 +37,11 @@ side is `host::deck::master_bus`.
 - **Loudness**: BS.1770 short-term loudness drives a slow gain toward the target. The gain
   rises over 3 s and falls over 1 s, stays within ±18 dB, and holds through passages more than
   20 LU under the target. Switched off, it glides back to unity over 0.5 s.
+- **EQ** (`fx::master_eq`): the listener's EQ's three bands (`fx::listener_eq`), as a program's own setting: a low
+  shelf at 250 Hz, a 1.5 octave peak at 1 kHz, a high shelf at 4 kHz, the same filters and the same range. It is after
+  every stage that reacts to level, so neither the auto master nor a `comp` or a `loudness` hears it and turns it back;
+  with a `loudness` target the mix ends as far from the target as the EQ takes it. The limiter after it holds the peaks,
+  when it is on. A new value is reached at 150 dB a second.
 - **Limiter**: the decks' lookahead true-peak limiter (`fx::limiter::PeakLimiter`). It uses
   BS.1770 4x oversampled detection, is stereo-linked, and sits 0.05 dB under the ceiling. Its
   lookahead delays the master by 84 frames (1.75 ms at 48 kHz) while it is on. Switching it
@@ -82,6 +88,8 @@ EQ (fixed, by genre) -> low end to mono -> glue compressor (light) -> level ride
 - **Low end to mono**: a 12 dB/octave highpass at 120 Hz on the side signal.
 - **Glue**: the bus's own compressor at 0.25, at most 1.75 dB. A `comp` of the program's own
   replaces it.
+- What the program writes of tone (`tone`, `low`, `mid`, `high`) comes after the stage: it adds to the fixed EQ, and the
+  glue and the rider do not hear it. The level a program ends at moves with it.
 - **Rider**: one gain toward -14 LUFS, at most 6 dB either way, rising 0.25 dB/s and falling
   1 dB/s. It follows the track's loudness so far and does not hear passages more than 8 LU under
   that, so a breakdown stays down. A `loudness` of the program's own replaces it.
@@ -108,7 +116,7 @@ the glides have settled the bus returns without touching a sample.
 ## Control
 
 - Live op `master_bus` (`Engine::apply_live_op("master_bus", …)`, `Dj.live_op` in WASM, the control
-  socket): the keys `auto`, `auto_bypass`, `trim`, `comp`, `loudness`, `limit`, `tape`, `tone` and `noise` change only
+  socket): the keys `auto`, `auto_bypass`, `trim`, `comp`, `loudness`, `limit`, `tape`, `tone`, `noise`, `low`, `mid` and `high` change only
   what they name, and `reset: true` restores the defaults first (all but `auto_bypass`). It is traced into the action log and the
   journal, so a replay or an offline render plays it. When an arrangement's start differs
   from the default, the start carries it as one `master_bus` op, inside the snapshot's `post`
@@ -156,7 +164,9 @@ program's first master lines apply from its first sample.
 - the compressor stays gentle;
 - block size does not change the output;
 - switching the limiter crossfades;
-- parts that replay the mix's gains add up to the master (to 1e-4).
+- parts that replay the mix's gains add up to the master (to 1e-4);
+- the EQ at +9 on all three bands stays under the ceiling, is the listener's filter sample for sample, changes no sample
+  at 0, and moves no gain of the stages before it.
 
 `fx::master_auto` and `fx::master_targets` test the auto stage: off by default and transparent, level tracks
 met, a breakdown kept down, the low end mono, the ceiling held at 44.1 kHz and 48 kHz, the same samples

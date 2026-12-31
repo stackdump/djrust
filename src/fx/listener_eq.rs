@@ -25,9 +25,9 @@ pub const MAX_DB: f64 = 9.0;
 /// The fade between the sound as it came and the sound through the stage.
 pub const FADE_SECONDS: f64 = 0.02;
 /// How fast a knob's gain follows it, dB a second: the whole boost in 60 ms.
-const GLIDE_DB_PER_SECOND: f64 = 150.0;
+pub(crate) const GLIDE_DB_PER_SECOND: f64 = 150.0;
 /// Samples between two steps of a gliding gain.
-const CHUNK: usize = 16;
+pub(crate) const CHUNK: usize = 16;
 
 /// The knobs, in tenths of a dB, each within ±[`MAX_DB`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,22 +86,23 @@ impl ListenerEqControl {
     }
 }
 
-/// One knob's filter: its gain now, gliding to where the knob is.
-#[derive(Clone, Copy)]
-struct Knob {
-    db: f64,
+/// One knob's filter: its gain now, gliding to where the knob is. The master bus's own EQ
+/// ([`super::master_eq`]) runs the same three.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Knob {
+    pub(crate) db: f64,
     c: Coefficients,
-    z: [[f64; 2]; 2],
+    pub(crate) z: [[f64; 2]; 2],
 }
 
 impl Knob {
-    const FLAT: Knob = Knob {
+    pub(crate) const FLAT: Knob = Knob {
         db: 0.0,
         c: Coefficients::UNITY,
         z: [[0.0; 2]; 2],
     };
 
-    fn to(&mut self, band: usize, db: f64, sr: f64) {
+    pub(crate) fn to(&mut self, band: usize, db: f64, sr: f64) {
         self.db = db;
         // at 0 dB a band's filter passes its input and holds no state, so off and on are the same
         // sample there: no step
@@ -117,7 +118,7 @@ impl Knob {
     }
 
     #[inline]
-    fn run(&mut self, ch: usize, x: f64) -> f64 {
+    pub(crate) fn run(&mut self, ch: usize, x: f64) -> f64 {
         let (c, z) = (&self.c, &mut self.z[ch]);
         let y = c.b0 * x + z[0];
         z[0] = c.b1 * x - c.a1 * y + z[1];
