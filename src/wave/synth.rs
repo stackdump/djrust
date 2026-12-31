@@ -292,6 +292,8 @@ fn kit(name: &str) -> Option<Kit> {
         "drums-v8" => k(0.35, 8.0, 0.18, 0.06),
         "drums-808" => k(0.60, 8.0, 0.20, 0.04),
         "drums-lofi" => k(0.25, 4.0, 0.15, 0.05),
+        // (its voices are [`kit_voice`]'s: these stand where only beats' own are played)
+        "drums-606" => k(0.12, 4.0, 0.04, 0.018),
         _ => return None,
     })
 }
@@ -395,6 +397,10 @@ pub fn drum_voice(kind: &str, instrument: &str) -> VoiceSpec {
     }
 }
 
+/// A kit of the app's own, not one of beats' ([`synth_drum_kits`] lists those), whose note 57 is a crash
+/// ([`kit_voice`]): on every other kit it is the open hat it always was.
+pub const KIT_606: &str = "drums-606";
+
 /// [`drum_voice`] as the app plays it (`WaveOptions::voice_fixes`; the parity path keeps beats'
 /// own): the kits beats leaves alike told apart. beats gives a kit a kick, a snare length and a hat
 /// length, so every kit has one clap, and `drums-lofi` the default kit's snare and hats. Here each
@@ -428,6 +434,31 @@ pub fn kit_voice(kind: &str, instrument: &str) -> VoiceSpec {
         }
         ("hat", "drums-lofi") => band(4800.0, 0.9, 0.002, 0.018, 0.55),
         ("openhat", "drums-lofi") => band(4800.0, 0.9, 0.002, 0.09, 0.48),
+        // a small dry box: everything short and high, a tick of a closed hat under a bright open one, and a crash of its own
+        ("clap", KIT_606) => band(1500.0, 1.1, 0.003, 0.03, 0.62),
+        ("snare", KIT_606) => {
+            band(1900.0, 0.8, 0.0005, 0.0155, 0.55);
+            v.carrier = "noise".into();
+        }
+        ("kick", KIT_606) => {
+            v.f0 = 190.0;
+            v.f1 = 48.0;
+            v.sweep_tau = 0.04;
+            v.pulse = pulse(0.0, 0.0467);
+            v.level = 1.14;
+        }
+        ("hat" | "openhat" | "crash", KIT_606) => {
+            let (fc, q, decay, level) = match kind {
+                "hat" => (8300.0, 0.7, 0.0071, 0.132),
+                "openhat" => (7000.0, 0.7, 0.022, 0.36),
+                _ => (5200.0, 0.4, 0.196, 0.264),
+            };
+            v.filter = "highpass".into();
+            v.fc = fc;
+            v.q = q;
+            v.pulse = pulse(0.0005, decay);
+            v.level = level;
+        }
         _ => {}
     }
     v

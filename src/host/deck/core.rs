@@ -117,6 +117,11 @@ pub enum Command {
         hash: Option<i32>,
         vowel: f32,
     },
+    /// Knobs of the acid voices turned while they play (`WaveRunner::turn_acid`): of the net whose id
+    /// hashes to `hash`, or of every one.
+    AcidTurn { hash: Option<i32>, knobs: crate::pflow::AcidKnobs },
+    /// The acid voices' filters moved, octaves (`WaveRunner::sweep_acid`).
+    AcidSweep(f32),
     /// The FX unit: a control, a reset, the kill.
     FxUnit(FxUnitCommand),
     /// A hand on the platter (the jog's touch): the net clock follows the hand.
@@ -915,6 +920,12 @@ impl DeckCore {
             Command::Voice(p) => self.runner.set_voice(&p),
             Command::Vowel { hash, vowel } => {
                 self.runner.set_vowel_hash(hash, vowel as f64);
+            }
+            Command::AcidTurn { hash, knobs } => {
+                self.runner.turn_acid(hash, &knobs);
+            }
+            Command::AcidSweep(oct) => {
+                self.runner.sweep_acid(f64::from(oct));
             }
             // the FX unit is on whichever chain the deck plays through now (`sendFxUnit`)
             Command::FxUnit(u) if self.sample_mode => {
