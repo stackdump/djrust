@@ -79,6 +79,9 @@ use crate::voices::drumkits::{gm_note, hold_ms};
 use crate::voices::sampler::velocity_scale;
 use crate::voices::{SamplerSource, VoiceCatalog};
 
+/// The share of its role's room a held string (`Model::held`) takes: a guitar is miked close.
+const HELD_SEND: f64 = 0.25;
+
 const SILENT: f64 = 1e-6;
 /// Two uncorrelated oscillators as loud as one: Swift's own digits (`0.7071`), not 1/sqrt 2.
 #[allow(clippy::approx_constant)]
@@ -2182,6 +2185,14 @@ fn build_lanes(
             if opts.voice_fixes && key == "openhat" && g.nets[ni].note[t] == 57 && synth_kit.as_deref().unwrap_or(&tr.instrument) == super::synth::KIT_606 {
                 key = "crash".into();
             }
+            // the small acoustic kit's stick on the rim and its shaker (a snare and a closed hat on every other kit)
+            if opts.voice_fixes && matches!(key.as_str(), "snare" | "hat") && synth_kit.as_deref().unwrap_or(&tr.instrument) == super::synth::KIT_BRUSHES {
+                key = match g.nets[ni].note[t] {
+                    super::synth::RIM_NOTE => "rim".into(),
+                    super::synth::SHAKER_NOTE => "shaker".into(),
+                    _ => key,
+                };
+            }
             // `.openHats`: beats voices notes 42-46 as one closed hat
             if voice_open_hats && key == "hat" && g.nets[ni].note[t] == OPEN_HAT_NOTE {
                 key = "openhat".into();
@@ -2335,6 +2346,10 @@ fn build_lanes(
                 }
                 if space {
                     lane.send = SpaceSpec::send(&key, group);
+                    // (a guitar is close: the room a pad's chord fills would put it at the back of the hall)
+                    if lane.resonator.as_ref().is_some_and(|r| r.held()) {
+                        lane.send *= HELD_SEND;
+                    }
                     if shimmer && SpaceSpec::shimmers(&key, group) {
                         lane.shimmer_send = lane.send;
                     }
@@ -2354,7 +2369,9 @@ fn build_lanes(
                         };
                     // (a voice post chain - lowpass, distortion - runs on the voice sum: one
                     // pan for all)
+                    // (nor do the strings of one guitar stand apart from each other)
                     if spread > 0.0
+                        && !lane.resonator.as_ref().is_some_and(|r| r.held())
                         && lane.is_tonal
                         && !lane.post_on
                         && lane.voice.distortion == 0.0
@@ -2825,6 +2842,7 @@ fn trigger_expr(lane: &mut Lane, sr: f64, note: i64, w: f64, dur_ms: f64, steps:
             glide_ms: f64::from(e.glide_ms),
             drop: f64::from(e.pitch_drop),
             drop_ms: PITCH_DROP_MS,
+            hold: dur_ms / 1000.0,
         };
         let v = r.strike_play(note, libm::round(w * 127.0).max(1.0), e.decay_ms, &e.res, lane.last_voice, &play);
         lane.last_voice = Some(v);
@@ -5287,6 +5305,7 @@ impl WaveRunner {
                 step: graph.tick,
             };
             let groove = ctx.active();
+            let ahead_ms = graph.project.ahead;
             let (held, groove_next) = (&mut self.held, &mut self.groove_next);
             let duck_hold = &mut self.duck_hold;
             let samples = &mut self.sample_notes;
@@ -5304,8 +5323,12 @@ impl WaveRunner {
                     }
                     let note = played_note(harmony.as_ref(), &lanes[li], n, t, ctx.step);
                     let e = n.expr.get(t).copied().unwrap_or_default();
-                    // a note's own `late` (a part's swing), samples after the step, on top of the groove
-                    let late = f64::from(e.late) / 100.0 * spt;
+                    // a note's own `late` (a part's swing) and `nudge` (a hand's timing), samples after the step, on top
+                    // of the groove; a project held back (`ahead`) has room for a nudge below 0
+                    let mut late = f64::from(e.late) / 100.0 * spt;
+                    if e.nudge != 0 || ahead_ms > 0.0 {
+                        late = (late + (ahead_ms + f64::from(e.nudge)) / 1000.0 * sr).max(0.0);
+                    }
                     if e.ratchet >= 2 || e.flam || e.offset > 0 {
                         // A ratchet, a flam or an offset (a cross-rhythm's note between the
                         // sixteenths): its strikes, each an offset (samples from the step, the

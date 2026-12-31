@@ -55,7 +55,7 @@ pub fn project_payload(project: &JsonValue, genre: Option<&str>, seed: Option<&J
     if let Some(s @ JsonValue::Number(_)) = seed {
         o.set("seed", s.clone());
     }
-    for k in ["name", "tempo", "swing", "humanize"] {
+    for k in ["name", "tempo", "swing", "humanize", "ahead"] {
         if let Some(v) = project.get(k).filter(|v| !matches!(v, JsonValue::Null)) {
             o.set(k, v.clone());
         }

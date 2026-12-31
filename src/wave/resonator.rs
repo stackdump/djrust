@@ -19,6 +19,15 @@
 //!   2.296, ...); a church bell's named partials (hum 0.5, prime 1, tierce 1.183, quint 1.506,
 //!   nominal 2, ...; Rossing, *The Science of Sound*).
 //!
+//! And two instruments made of them, for a small acoustic band:
+//! - **Nylon** (`nylon-string`): the string, set going by a soft pulse and its echo from the bridge (the
+//!   place of the finger) instead of noise, then the wood: three resonances of a guitar's box and the
+//!   thud of the finger. `bright=` goes from the flesh of the thumb (0) to a nail (1), `structure=` moves
+//!   the finger. Unlike the others it is held: a note lasts its length, then the finger lifts, and the next
+//!   note of the lane stops the one before, as on a real string (a chord's notes are lanes of their own).
+//! - **Upright** (`upright-bass`): a plucked double bass, harmonic modes that die the faster the higher
+//!   they are, held the same way.
+//!
 //! The knobs ([`ResonatorParams`]), each a BeatScript part's `decay=`, `bright=`, `structure=`,
 //! `exciter=` and `mix=` too ([`crate::pflow::ResKnobs`]):
 //! - **decay**: seconds for the fundamental to fall 60 dB.
@@ -57,10 +66,12 @@ pub enum Model {
     Bell,
     Bar,
     Membrane,
+    Nylon,
+    Upright,
 }
 
 impl Model {
-    pub const ALL: [Model; 4] = [Model::String, Model::Bell, Model::Bar, Model::Membrane];
+    pub const ALL: [Model; 6] = [Model::String, Model::Bell, Model::Bar, Model::Membrane, Model::Nylon, Model::Upright];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -68,6 +79,8 @@ impl Model {
             Model::Bell => "bell",
             Model::Bar => "bar",
             Model::Membrane => "membrane",
+            Model::Nylon => "nylon",
+            Model::Upright => "upright",
         }
     }
 
@@ -75,10 +88,16 @@ impl Model {
         Self::ALL.iter().copied().find(|m| m.id() == s)
     }
 
+    /// One string, not a pool: a new note stops the last, and a note ends with its length.
+    pub fn held(self) -> bool {
+        matches!(self, Model::Nylon | Model::Upright)
+    }
+
     /// A modal body's modes: (ratio to the fundamental, amplitude). Empty for the string.
     pub fn modes(self) -> &'static [(f64, f64)] {
         match self {
-            Model::String => &[],
+            Model::String | Model::Nylon => &[],
+            Model::Upright => &[(1.0, 1.0), (2.0, 0.62), (3.003, 0.4), (4.01, 0.22), (5.02, 0.12), (6.04, 0.06), (7.06, 0.03)],
             // the free-free bar: (beta_n L)^2 over the first's, beta L = 4.730, 7.853, 10.996, 14.137, 17.279, 20.420
             Model::Bar => &[(1.0, 1.0), (2.756, 0.62), (5.404, 0.42), (8.933, 0.27), (13.344, 0.17), (18.638, 0.11)],
             // the ideal circular membrane: j(m,n) / j(0,1) for (0,1) (1,1) (2,1) (0,2) (3,1) (1,2) (4,1) (2,2)
@@ -87,6 +106,13 @@ impl Model {
             Model::Bell => &[(0.5, 0.55), (1.0, 1.0), (1.183, 0.8), (1.506, 0.45), (2.0, 0.75), (2.514, 0.4), (2.662, 0.32), (3.011, 0.26), (4.166, 0.2)],
         }
     }
+}
+
+/// The finger's edge on a double bass, which is what is heard of it on a small speaker: 7 dB more round 700 Hz (a bell of Q 0.7).
+fn edge(hz: f64) -> f64 {
+    let (w, a, q) = (hz / 700.0, libm::pow(10.0, 7.0 / 40.0), 0.7);
+    let flat = (1.0 - w * w) * (1.0 - w * w);
+    libm::sqrt((flat + (w * a / q) * (w * a / q)) / (flat + (w / (a * q)) * (w / (a * q))))
 }
 
 /// The voice's knobs. [`Default`] is a plucked string.
@@ -130,11 +156,13 @@ pub struct Play {
     /// Start this many semitones high and fall over `drop_ms`.
     pub drop: f64,
     pub drop_ms: f64,
+    /// Its length in seconds, for a body that is held ([`Model::held`]); 0 = until the next note.
+    pub hold: f64,
 }
 
 impl Default for Play {
     fn default() -> Self {
-        Play { gain: 1.0, steps: 0.0, glide_ms: 0.0, drop: 0.0, drop_ms: 0.0 }
+        Play { gain: 1.0, steps: 0.0, glide_ms: 0.0, drop: 0.0, drop_ms: 0.0, hold: 0.0 }
     }
 }
 
@@ -156,6 +184,9 @@ impl ResonatorParams {
             Model::String => ResonatorParams::default(),
             Model::Bell => ResonatorParams { model, decay: 4.5, bright: 0.6, structure: 0.5, exciter: ResExciter::Impulse, mix: 0.0 },
             Model::Bar => ResonatorParams { model, decay: 1.8, bright: 0.45, structure: 0.5, exciter: ResExciter::Impulse, mix: 0.0 },
+            // (both decays are at the low string's pitch: a higher note rings shorter)
+            Model::Nylon => ResonatorParams { model, decay: 3.4, bright: 0.8, structure: 0.3, exciter: ResExciter::Impulse, mix: 0.0 },
+            Model::Upright => ResonatorParams { model, decay: 4.3, bright: 0.4, structure: 0.5, exciter: ResExciter::Impulse, mix: 0.0 },
             Model::Membrane => ResonatorParams { model, decay: 0.7, bright: 0.4, structure: 0.5, exciter: ResExciter::Noise, mix: 0.05 },
         }
     }
@@ -296,6 +327,100 @@ impl Mode {
     }
 }
 
+/// A two-pole filter (the audio EQ cookbook's), direct form 1.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+struct Biquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl Biquad {
+    fn of(b: [f64; 3], a: [f64; 3]) -> Biquad {
+        Biquad { b0: b[0] / a[0], b1: b[1] / a[0], b2: b[2] / a[0], a1: a[1] / a[0], a2: a[2] / a[0], ..Biquad::default() }
+    }
+    fn angle(hz: f64, q: f64, sr: f64) -> (f64, f64) {
+        let w = core::f64::consts::TAU * hz.min(0.45 * sr) / sr;
+        (libm::cos(w), libm::sin(w) / 2.0 / q)
+    }
+    fn high(hz: f64, q: f64, sr: f64) -> Biquad {
+        let (c, a) = Biquad::angle(hz, q, sr);
+        Biquad::of([(1.0 + c) / 2.0, -1.0 - c, (1.0 + c) / 2.0], [1.0 + a, -2.0 * c, 1.0 - a])
+    }
+    fn low(hz: f64, q: f64, sr: f64) -> Biquad {
+        let (c, a) = Biquad::angle(hz, q, sr);
+        Biquad::of([(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0], [1.0 + a, -2.0 * c, 1.0 - a])
+    }
+    fn band(hz: f64, q: f64, sr: f64) -> Biquad {
+        let (c, a) = Biquad::angle(hz, q, sr);
+        Biquad::of([a, 0.0, -a], [1.0 + a, -2.0 * c, 1.0 - a])
+    }
+    fn peak(hz: f64, q: f64, db: f64, sr: f64) -> Biquad {
+        let (c, a) = Biquad::angle(hz, q, sr);
+        let g = libm::pow(10.0, db / 40.0);
+        Biquad::of([1.0 + a * g, -2.0 * c, 1.0 - a * g], [1.0 + a / g, -2.0 * c, 1.0 - a / g])
+    }
+    #[inline]
+    fn tick(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        self.y1 = flush(y);
+        y
+    }
+}
+
+/// What makes the string a guitar: the pulse of the finger, the box, the thud and a soft start.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
+struct Wood {
+    /// Samples since the pluck.
+    t: u32,
+    /// Half the pulse's width, and where its echo comes, samples.
+    half: u32,
+    spot: u32,
+    /// The finger's noise: its share, how long (a period), its lowpass and state.
+    air: f64,
+    air_len: u32,
+    air_a: f64,
+    air_z: f64,
+    body: [Biquad; 5],
+    /// The thud: its level, its fall a sample, its two filters.
+    thud: f64,
+    thud_mul: f64,
+    thud_f: [Biquad; 2],
+    /// Samples of the soft start.
+    soft: u32,
+    /// What brings every note to the same level.
+    even: f64,
+    /// What the finger that stops the string has left of it.
+    lift: f64,
+}
+
+/// The nylon string's level at a note and a brightness: the gain that brings its first tenth of a second to
+/// [`NYLON_RMS`]. Measured by [`nylon_rms`] every third note, at the flesh and at the nail.
+const NYLON_RMS: f64 = 0.2;
+const EVEN_FROM: i64 = 28;
+const EVEN_STEP: i64 = 3;
+const EVEN_NOTES: usize = 24;
+type Even = [[f64; EVEN_NOTES]; 2];
+
+fn even_at(t: &Even, note: i64, bright: f64) -> f64 {
+    let x = ((note - EVEN_FROM) as f64 / EVEN_STEP as f64).clamp(0.0, (EVEN_NOTES - 1) as f64);
+    let i = (x as usize).min(EVEN_NOTES - 2);
+    let f = x - i as f64;
+    let row = |r: &[f64; EVEN_NOTES]| r[i] + (r[i + 1] - r[i]) * f;
+    row(&t[0]) + (row(&t[1]) - row(&t[0])) * bright
+}
+
 /// One sounding voice.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "transfer", derive(serde::Serialize, serde::Deserialize))]
@@ -360,6 +485,12 @@ pub struct ResonatorVoice {
     ring: f64,
     #[cfg_attr(feature = "transfer", serde(default))]
     ring_mul: f64,
+    /// Samples until a held body's finger lifts (0: it does not).
+    #[cfg_attr(feature = "transfer", serde(default))]
+    hold: u32,
+    /// The nylon string's wood.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    wood: Option<Wood>,
 }
 
 #[cfg(feature = "transfer")]
@@ -388,16 +519,47 @@ pub struct ResonatorLane {
     sr: f64,
     lvl_k: f64,
     max_line: usize,
+    /// The nylon string's levels, empty on every other body.
+    #[cfg_attr(feature = "transfer", serde(default))]
+    even: Vec<[f64; EVEN_NOTES]>,
 }
 
 impl ResonatorLane {
+    /// Is it an instrument held in the hands (`Model::held`)?
+    pub fn held(&self) -> bool {
+        self.params.model.held()
+    }
+
     /// `poly` voices of `params` at `sr`. Allocates every string line up front.
     pub fn new(params: ResonatorParams, poly: usize, sr: f64) -> ResonatorLane {
         let max_line = (MAX_PERIOD_S * sr) as usize + 4;
         let voices = (0..poly.max(1))
             .map(|_| ResonatorVoice { line: vec![0.0; max_line], pick_buf: vec![0.0; max_line], damp: 1.0, bend: 1.0, bend_mul: 1.0, ..ResonatorVoice::default() })
             .collect();
-        ResonatorLane { params, voices, sr, lvl_k: 1.0 - libm::exp(-1.0 / (0.01 * sr)), max_line }
+        let mut lane = ResonatorLane { params, voices, sr, lvl_k: 1.0 - libm::exp(-1.0 / (0.01 * sr)), max_line, even: Vec::new() };
+        if params.model == Model::Nylon {
+            let mut even: Even = [[1.0; EVEN_NOTES]; 2];
+            for (r, row) in even.iter_mut().enumerate() {
+                for (i, x) in row.iter_mut().enumerate() {
+                    *x = NYLON_RMS / lane.nylon_rms(EVEN_FROM + i as i64 * EVEN_STEP, r as f64).max(1e-6);
+                }
+            }
+            lane.silence();
+            lane.even = even.to_vec();
+        }
+        lane
+    }
+
+    /// How loud a full pluck's first tenth of a second is, as the string makes it.
+    fn nylon_rms(&mut self, note: i64, bright: f64) -> f64 {
+        let was = self.params.bright;
+        self.params.bright = bright;
+        let k = self.strike(note, 127.0, 0, &ResKnobs::default());
+        self.params.bright = was;
+        let n = (0.1 * self.sr) as usize;
+        let e: f64 = (0..n).map(|_| self.sample(k)).map(|y| y * y).sum();
+        self.voices[k].live = false;
+        libm::sqrt(e / n as f64)
     }
 
     /// The voice a new note takes: a silent one, else the quietest (deterministic).
@@ -427,9 +589,24 @@ impl ResonatorLane {
         if decay_ms == 0 && play.steps > 0.0 && play.steps != PLAIN_STEPS {
             p.decay = (p.decay * play.steps / PLAIN_STEPS).clamp(DECAY_S.0, DECAY_S.1);
         }
+        let held = p.model.held();
+        if held {
+            // a held note's length is its own (`hold`): it does not ring longer for it, and it rings shorter the higher it is
+            let hz = 440.0 * libm::exp2((note as f64 - 69.0) / 12.0);
+            let (low, bend) = if p.model == Model::Nylon { (82.0, 0.42) } else { (55.0, 0.15) };
+            p.decay = if decay_ms > 0 { p.decay } else { (self.params.decay * libm::pow(low / hz, bend)).clamp(DECAY_S.0, DECAY_S.1) };
+        }
         let slid = last.filter(|&k| play.glide_ms > 0.0 && self.voices.get(k).is_some_and(|v| v.live && v.hz > 0.0));
         let k = slid.unwrap_or_else(|| self.steal());
         let sr = self.sr;
+        if held {
+            // the string is stopped by the finger that plucks it again
+            for (_, v) in self.voices.iter_mut().enumerate().filter(|(i, v)| *i != k && v.live) {
+                v.damping = true;
+                v.damp = v.damp.min(libm::exp(-1.0 / (0.006 * sr)));
+            }
+        }
+        let even = self.even.clone();
         let max_line = self.max_line;
         let v = &mut self.voices[k];
         let hz = 440.0 * libm::exp2((note as f64 - 69.0) / 12.0);
@@ -466,10 +643,10 @@ impl ResonatorLane {
         let fc = (600.0 * libm::pow(16_000.0 / 600.0, bright)).min(0.45 * sr);
         v.ex_a = 1.0 - libm::exp(-core::f64::consts::TAU * fc / sr);
         match p.model {
-            Model::String => {
+            Model::String | Model::Nylon => {
                 let period = (sr / hz).clamp(4.0, (max_line - 2) as f64);
                 // the loop lowpass, one zero: (1 - b) x[n] + b x[n-1], half a sample of delay at b = 0.5
-                let b = 0.5 - 0.45 * bright;
+                let b = if p.model == Model::Nylon { 0.4 - 0.13 * bright } else { 0.5 - 0.45 * bright };
                 v.lp_b = b;
                 v.period = period;
                 if slid.is_none() {
@@ -516,6 +693,7 @@ impl ResonatorLane {
                         continue;
                     }
                     let t = mode_decay(p.decay, r, bright);
+                    let a = if m == Model::Upright { a * edge(f) } else { a };
                     let (y1, y2) = if slid.is_some() && n < v.n_modes { (v.modes[n].y1, v.modes[n].y2) } else { (0.0, 0.0) };
                     let was = v.mode_w[n];
                     v.modes[n] = Mode::default();
@@ -552,6 +730,43 @@ impl ResonatorLane {
             v.burst_len = ((0.0002 + 0.0018 * (1.0 - bright)) * sr).max(1.0) as u32;
         }
         v.burst = v.burst_len;
+        v.hold = if held && play.hold > 0.0 { ((play.hold * sr) as u32).max(1) } else { 0 };
+        v.wood = (p.model == Model::Nylon).then(|| {
+            let period = sr / hz;
+            let half = ((0.00055 - 0.00029 * bright) * sr).max(3.0) as u32;
+            // the finger over the string: a quarter of the way for the thumb, nearer the bridge for a nail
+            let spot = libm::round(period * (0.24 - 0.07 * bright) * (0.4 + 2.0 * p.structure.clamp(0.0, 1.0))) as u32;
+            let lp = |hz: f64| 1.0 - libm::exp(-core::f64::consts::TAU * hz / sr);
+            Wood {
+                t: 0,
+                half,
+                spot,
+                air: 0.1 + 0.06 * bright,
+                air_len: period as u32,
+                air_a: lp(1900.0),
+                air_z: 0.0,
+                body: [
+                    Biquad::high((hz * 0.7).min(70.0), 0.7, sr),
+                    Biquad::peak(104.0, 2.2, 3.5, sr),
+                    Biquad::peak(212.0, 2.6, 4.0, sr),
+                    Biquad::peak(430.0, 2.0, 2.0, sr),
+                    Biquad::low(4200.0 + 3300.0 * bright, 0.6, sr),
+                ],
+                thud: 0.55 - 0.17 * bright,
+                thud_mul: libm::exp(-1.0 / (0.007 * sr)),
+                thud_f: [Biquad::band(240.0, 0.8, sr), Biquad::low(900.0, 0.7, sr)],
+                soft: (0.0025 * sr) as u32,
+                even: match even.as_slice() {
+                    [a, b] => even_at(&[*a, *b], note, bright),
+                    _ => 1.0,
+                },
+                lift: 1.0,
+            }
+        });
+        if let Some(w) = &v.wood {
+            v.burst_len = (w.half * 2 + w.spot).max(w.air_len);
+            v.burst = v.burst_len;
+        }
         let len = f64::from(v.burst_len.max(1));
         v.ex_norm = match (v.n_modes > 0, v.impulse) {
             (false, _) => 1.0,
@@ -592,9 +807,33 @@ impl ResonatorLane {
         if !v.live {
             return 0.0;
         }
+        // the finger lifts
+        if v.hold > 0 {
+            v.hold -= 1;
+            if v.hold == 0 {
+                v.damping = true;
+                v.damp = libm::exp(-1.0 / (0.05 * self.sr));
+            }
+        }
         // the excitation
         let mut e = 0.0;
-        if v.burst > 0 {
+        if let (Some(w), true) = (v.wood.as_mut(), v.burst > 0) {
+            let i = v.burst_len - v.burst;
+            let pulse = |i: u32| if i < 2 * w.half { 0.5 - 0.5 * libm::cos(core::f64::consts::PI * f64::from(i) / f64::from(w.half)) } else { 0.0 };
+            let mut x = pulse(i);
+            if i >= w.spot {
+                x -= 0.86 * pulse(i - w.spot);
+            }
+            if i < w.air_len {
+                let mut n = Noise(v.noise_seed);
+                let r = n.next();
+                v.noise_seed = n.0;
+                w.air_z += (r - w.air_z) * w.air_a;
+                x += w.air_z * w.air;
+            }
+            e = x * v.amp;
+            v.burst -= 1;
+        } else if v.burst > 0 {
             let i = v.burst_len - v.burst;
             let raw = if v.impulse {
                 let ph = (f64::from(i) + 0.5) / f64::from(v.burst_len);
@@ -615,7 +854,8 @@ impl ResonatorLane {
             // the string: the excitation through the pick comb into the loop
             let len = v.pick_buf.len();
             let pr = (v.pick_w + len - v.pick.min(len - 1)) % len;
-            let ein = e - if v.pick > 0 { v.pick_buf[pr] } else { 0.0 };
+            // (the nylon string's pulse brings its own echo)
+            let ein = e - if v.pick > 0 && v.wood.is_none() { v.pick_buf[pr] } else { 0.0 };
             v.pick_buf[v.pick_w] = e;
             v.pick_w = (v.pick_w + 1) % len;
             let ll = v.line.len();
@@ -671,7 +911,30 @@ impl ResonatorLane {
                 }
             }
         }
-        let out = body + v.mix * (e - body);
+        let mut out = body + v.mix * (e - body);
+        if let Some(w) = v.wood.as_mut() {
+            for f in w.body.iter_mut() {
+                out = f.tick(out);
+            }
+            out *= w.even;
+            if w.thud > 1e-5 {
+                let mut n = Noise(v.noise_seed);
+                let r = n.next();
+                v.noise_seed = n.0;
+                let x = w.thud_f[0].tick(r * w.thud * (f64::from(w.t) / 40.0).min(1.0));
+                out += w.thud_f[1].tick(x) * v.amp;
+                w.thud *= w.thud_mul;
+            }
+            if w.t < w.soft {
+                out *= f64::from(w.t) / f64::from(w.soft);
+            }
+            w.t = w.t.saturating_add(1);
+            if v.damping {
+                w.lift *= v.damp;
+                out *= w.lift;
+                v.live = w.lift > 1e-4;
+            }
+        }
         v.level = flush(v.level + (libm::fabs(out) - v.level) * lvl_k);
         if v.burst == 0 && v.level < SILENT {
             let quiet = if v.n_modes > 0 { v.modes[..v.n_modes].iter().all(Mode::quiet) } else { v.line.iter().all(|x| libm::fabs(*x) < SILENT) };
@@ -689,6 +952,8 @@ impl ResonatorLane {
             v.ring = 0.0;
             v.burst = 0;
             v.level = 0.0;
+            v.hold = 0;
+            v.wood = None;
             for x in v.line.iter_mut() {
                 *x = 0.0;
             }
@@ -756,7 +1021,7 @@ impl DrivenResonator {
         if changed_model {
             self.reset();
         }
-        if model == Model::String {
+        if matches!(model, Model::String | Model::Nylon) {
             let max = (self.line[0].len() - 2) as f64;
             let period = (sr / self.hz).clamp(2.0, max);
             let b = 0.5 - 0.45 * self.bright;

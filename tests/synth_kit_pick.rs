@@ -100,3 +100,31 @@ fn only_the_606_kit_has_a_crash() {
     assert!(crash == hat(KIT_606, 57, true), "a picked 606 plays it too");
     assert!(hat(KIT_606, 42, false) != hat("drums", 42, false));
 }
+
+/// The small acoustic kit has a stick on the rim (note 37) and a shaker (note 44); on every other kit they are the snare and the closed
+/// hat they always were. A pitched part of the same program keeps its notes.
+#[test]
+fn only_the_brushes_kit_has_a_rim_and_a_shaker() {
+    use djrust::wave::synth::{KIT_606, KIT_BRUSHES, RIM_NOTE, SHAKER_NOTE};
+    let play = |kit: &str, part: &str, note: i64| {
+        let params = format!(r#"{{"tempo":120,"steps":16,"parts":{{"{part}":{{"notes":[[0,{note},4,110]],"instrument":"{kit}"}}}}}}"#);
+        render(&Project::from_json(&djrust::roll::envelope(&JsonValue::parse(&params).unwrap()).unwrap()), WaveOptions::extended())
+    };
+    for kit in synth_drum_kits().into_iter().chain([KIT_606]) {
+        assert!(play(kit, "snare", RIM_NOTE) == play(kit, "snare", 38), "{kit}'s 37 is not its snare");
+        assert!(play(kit, "hihat", SHAKER_NOTE) == play(kit, "hihat", 42), "{kit}'s 44 is not its hat");
+    }
+    let rms = |x: &[f32]| (x.iter().map(|v| f64::from(v * v)).sum::<f64>() / x.len() as f64).sqrt();
+    let sounds: Vec<Vec<f32>> = [("snare", RIM_NOTE), ("snare", 38), ("hihat", SHAKER_NOTE), ("hihat", 42), ("kick", 36)].iter().map(|(p, n)| play(KIT_BRUSHES, p, *n)).collect();
+    for (i, a) in sounds.iter().enumerate() {
+        assert!(rms(a) > 1e-4, "sound {i} is silent");
+        assert!(sounds[i + 1..].iter().all(|b| a != b), "sound {i} is another's");
+    }
+    let mut picked = Project::from_json(&djrust::roll::envelope(&JsonValue::parse(r#"{"tempo":120,"steps":16,"parts":{"snare":{"notes":[[0,37,4,110]],"instrument":"drums"}}}"#).unwrap()).unwrap());
+    picked.set_drum_kit(Some(KIT_BRUSHES));
+    assert!(render(&picked, WaveOptions::extended()) == sounds[0], "a picked kit has its rim too");
+    let mut bass = Project::from_json(&djrust::roll::envelope(&JsonValue::parse(r#"{"tempo":120,"steps":16,"parts":{"bass":{"notes":[[0,37,4,110]],"instrument":"bass"}}}"#).unwrap()).unwrap());
+    let plain = render(&bass, WaveOptions::extended());
+    bass.set_drum_kit(Some(KIT_BRUSHES));
+    assert!(render(&bass, WaveOptions::extended()) == plain, "a bass note 37 is no stick");
+}

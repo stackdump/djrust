@@ -154,7 +154,10 @@ pub enum InsertParam {
 }
 
 /// The resonator insert's bodies, in knob order.
-pub const RESONATOR_MODELS: [crate::wave::resonator::Model; 4] = crate::wave::resonator::Model::ALL;
+pub const RESONATOR_MODELS: [crate::wave::resonator::Model; 4] = {
+    use crate::wave::resonator::Model::{Bar, Bell, Membrane, String};
+    [String, Bell, Bar, Membrane]
+};
 
 impl InsertParam {
     pub const ALL: [InsertParam; 19] = [

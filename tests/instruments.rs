@@ -140,8 +140,8 @@ fn every_entry_is_a_beats_instrument_with_a_known_engine() {
     used.extend(BeatsTables::shared().stinger_instrument_set.iter().cloned());
     assert!(plucked().len() >= 8);
     // dj's own voices beyond beats' instruments: the acid voice by its own name, and its square switch;
-    // the resonator voices (physical modelling)
-    let own = ["acid-bass", "acid-square", "resonator", "resonator-string", "resonator-bell", "resonator-bar", "resonator-membrane"];
+    // the resonator voices (physical modelling), and the nylon guitar and double bass made of them
+    let own = ["acid-bass", "acid-square", "resonator", "resonator-string", "resonator-bell", "resonator-bar", "resonator-membrane", "nylon-string", "upright-bass"];
     for n in table().names() {
         assert!(
             used.contains(n) || own.contains(&n),
