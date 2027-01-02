@@ -1580,7 +1580,7 @@ fn bundle_is_named_by_its_own_hash() {
     }
     // the public default, unless the build set DJRUST_PUBLISH_BASE
     if option_env!("DJRUST_PUBLISH_BASE").is_none() {
-        assert_eq!(djrust::session::publish::PUBLIC_BASE, "https://cdn.bitwrap.io/ipfs/");
+        assert_eq!(djrust::session::publish::PUBLIC_BASE, "https://cdn.stackdump.com/ipfs/");
     }
 }
 

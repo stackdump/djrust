@@ -10,7 +10,7 @@ fn main() {
         ("DJRUST_PD705_HOST", "pi@raspberrypi.local", &|v| v.chars().all(word), "letters, digits and - _ . @"),
         (
             "DJRUST_PUBLISH_BASE",
-            "https://cdn.bitwrap.io/ipfs/",
+            "https://cdn.stackdump.com/ipfs/",
             &|v| (v.starts_with("https://") || v.starts_with("http://")) && v.ends_with('/') && v.chars().all(url),
             "an http(s) URL ending in /",
         ),
