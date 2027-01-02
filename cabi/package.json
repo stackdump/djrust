@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "djrust, the bitwrap audio engine, as a plain C-ABI WebAssembly module plus its JS glue: compose beats tracks and render them in an AudioWorklet, bit for bit the same on every browser. No wasm-bindgen, no bundler, no TextEncoder needed.",
   "license": "MIT",
-  "homepage": "https://beats.bitwrap.io",
+  "homepage": "https://beatscript.app",
   "repository": { "type": "git", "url": "git+https://github.com/stackdump/djrust.git", "directory": "cabi" },
   "bugs": { "url": "https://github.com/stackdump/djrust/issues" },
   "keywords": ["audio", "music", "beats", "audioworklet", "wasm", "webassembly", "petri-net"],
