@@ -70,7 +70,7 @@ pub struct SessionBundle {
 }
 
 /// Where a published bundle is served, `<base><cid>/`: the build-time `DJRUST_PUBLISH_BASE`
-/// (default `https://cdn.bitwrap.io/ipfs/`; README.md, "Build-time settings"). Use
+/// (default `https://cdn.stackdump.com/ipfs/`; README.md, "Build-time settings"). Use
 /// [`SessionBundle::public_url_at`] to pick another CDN at run time.
 pub const PUBLIC_BASE: &str = env!("DJRUST_PUBLISH_BASE");
 

@@ -129,7 +129,7 @@ from your own AVAudioEngine source node.
 |---------|---------|------|
 | `DJRUST_FORMAT_NS` | `djrust` | the namespace of on-disk format IDs (`<ns>/session/v1`, `<ns>/loops/v1`, …) and of the app-support folder; an app with existing files sets its own in `.cargo/config.toml` `[env]` |
 | `DJRUST_PD705_HOST` | `pi@raspberrypi.local` | the default ssh target for installing a PD705 kit |
-| `DJRUST_PUBLISH_BASE` | `https://cdn.bitwrap.io/ipfs/` | where a published session is served (`<base><cid>/`); `SessionBundle::public_url_at` overrides it at run time |
+| `DJRUST_PUBLISH_BASE` | `https://cdn.stackdump.com/ipfs/` | where a published session is served (`<base><cid>/`); `SessionBundle::public_url_at` overrides it at run time |
 
 ## Determinism and versions
 
